@@ -37,7 +37,7 @@ def cover_part(path):
     # parse filename from bin/010-scan-cover.py
     # filename = f"{int(time.time())}-{part}.{scan_format}"
     timestamp, _, part = path.stem.partition("-")
-    if timestamp.isdecimal() and part in (*COVER_NAMES, *FLAP_NAMES, "extra"):
+    if timestamp.isdecimal() and part:
         return part
     return None
 
@@ -381,7 +381,7 @@ def main():
     for directory in sorted(directories):
         for path in sorted(directory.iterdir()):
             if (path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES
-                    and cover_part(path) != "extra"):
+                    and cover_part(path) in (None, *COVER_NAMES, *FLAP_NAMES)):
                 sources.setdefault(path.resolve(), path)
     paths = sorted(sources.values(),
                    key=lambda path: (int(path.stem) if path.stem.isdecimal() else math.inf, path))

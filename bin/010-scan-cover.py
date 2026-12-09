@@ -62,12 +62,13 @@ def scan_interactively(scanner_name, dst):
     import readline  # Enables line editing and command history for input().
 
     print("bb/b2: back flap, b: back, s: spine, f: front, ff/f2: front flap, x: extra")
+    print("Enter a custom part name for manual processing.")
     print("Enter repeats the last command. Ctrl-C clears the input. Ctrl-D exits.")
     last_part = None
     while True:
         prompt = f"Cover [{last_part}]: " if last_part else "Cover: "
         try:
-            command = input(prompt).strip().lower()
+            command = input(prompt).strip()
         except KeyboardInterrupt:
             print()
             continue
@@ -75,9 +76,13 @@ def scan_interactively(scanner_name, dst):
             print()
             return
 
-        part = COVER_COMMANDS.get(command) if command else last_part
+        if "/" in command or "\x00" in command:
+            print("A cover part name cannot contain a slash or NUL character.")
+            continue
+
+        part = COVER_COMMANDS.get(command.lower(), command) if command else last_part
         if part is None:
-            print(f"Unknown cover command: {command}" if command else "Enter a cover command first.")
+            print("Enter a cover command first.")
             continue
 
         scan_page(scanner_name, dst, part)

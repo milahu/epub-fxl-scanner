@@ -471,3 +471,63 @@ Verified history navigation, line editing, Ctrl+C cancellation, and Ctrl+D exit 
 </details>
 
 Type `x` and press Enter to scan an extra cover page as `<timestamp>-extra.tiff` for manual processing. `016-process-cover.py` skips extra scans, so adding one won’t trigger reprocessing. Verified with a simulated scanner.
+
+> the 010 script should also accept any user-specified names, for example when the user enters "some-fancy-cover" or "front3" or "back4" then that should be used as the "part" string (also here, empty input repeats the last "part" string). such custom part names should also be ignored by the 016 script (like it already ignores "extra" cover parts), because all these parts are intended for manual processing
+
+<details><summary>2 previous messages</summary>
+
+> I’ll accept custom names at the prompt and update the processor to skip timestamped scans whose part names fall outside its standard cover parts.
+>
+> <details><summary>Edited 2 files, ran 2 commands</summary>
+>
+> - Wrote `./bin/010-scan-cover.py` (+8 -3)
+> - Wrote `./bin/016-process-cover.py` (+2 -2)
+> - Ran `rg -n 'command|cover_part' bin/010-scan-cover.py bin/016-process-cover.py; git diff --check`
+> - Ran `sed -n '30,88p' bin/010-scan-cover.py
+> source /tmp/hocr-score-env
+> OPENBLAS_NUM_THREADS=1 python3 - <<'PY'
+> from pathlib import Path
+> from tempfile import TemporaryDirectory
+> from types import SimpleNamespace
+> from unittest.mock import patch
+> import os, runpy, sys
+>
+> scanner = runpy.run_path('bin/010-scan-cover.py')
+> main = runpy.run_path('bin/016-process-cover.py')['main']
+> with TemporaryDirectory() as work:
+>     os.chdir(work)
+>     scans = Path('scans')
+>     scans.mkdir()
+>     def scan(cmd, **kwargs):
+>         output = next(arg.split('=', 1)[1] for arg in cmd if arg.startswith('--output-file='))
+>         Path(output).touch()
+>     commands = ['f', 's', 'b', 'some-fancy-cover', '', 'front3', 'back4', 'My Cover', 'x', 'bad/name', EOFError]
+>     with (patch('builtins.input', side_effect=commands),
+>           patch('time.time', side_effect=range(100, 109)),
+>           patch('subprocess.run', side_effect=scan)):
+>         scanner['scan_interactively']('fake', scans)
+>     assert sorted(p.stem.split('-', 1)[1] for p in scans.iterdir()) == sorted(
+>         ['front', 'spine', 'back', 'some-fancy-cover', 'some-fancy-cover', 'front3', 'back4', 'My Cover', 'extra'])
+>     g = main.__globals__
+>     g['load_config'] = lambda: SimpleNamespace(num_pages=5, front_cover_page=1, back_cover_page=5)
+>     g['filename_of_page'] = lambda n, config: f'{n}.tiff'
+>     seen = []
+>     def inspect(path):
+>         seen.append(path.stem)
+>         return SimpleNamespace(path=path)
+>     def write(selected, *args):
+>         assert set(selected) == {'front', 'spine', 'back'}
+>     g.update(inspect_scan=inspect, write_outputs=write)
+>     sys.argv = ['016-process-cover.py', str(scans)]
+>     main()
+>     assert seen == ['100-front', '101-spine', '102-back'], seen
+> print('Custom names, repeat, and processor exclusion passed')
+> PY
+> git diff --check`
+>
+> </details>
+</details>
+
+`010-scan-cover.py` now accepts custom part names such as `some-fancy-cover`, `front3`, and `back4`. Press Enter to save the scan as `<timestamp>-<part>.tiff`, or press Enter on an empty line to repeat the last part.
+
+`016-process-cover.py` skips custom parts and `extra`. The standard names `front`, `back`, `spine`, `front-flap`, and `back-flap` still enter automatic processing. Verified with simulated scans.
