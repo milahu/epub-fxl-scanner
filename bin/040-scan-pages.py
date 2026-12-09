@@ -17,7 +17,7 @@ sys.path.insert(0, f"{os.path.dirname(os.path.dirname(__file__))}/src")
 # prefer to import files from workdir
 sys.path.insert(0, f"{os.getcwd()}/src")
 
-from epub_fxl_scanner.shared import load_config
+from epub_fxl_scanner.shared import get_image_viewer_argstr, load_config
 
 
 SCAN_CONFIG_KEYS = (
@@ -223,6 +223,7 @@ def main():
         metadata.update(get_scanner_usb_metadata(args.scanner_name))
         metadata.update(first_page=first_page, cmd=cmd, returncode=None)
 
+    print(f"scanning from page {first_page}", flush=True)
     next_page = first_page
     try:
         with (
@@ -250,6 +251,21 @@ def main():
 
     if returncode != 0:
         print(f"scanimage failed with returncode {returncode}", file=sys.stderr)
+
+    new_scans = [path for path in scanned_files if path not in existing_scans]
+    if new_scans:
+        page_numbers = sorted(int(path.stem) for path in new_scans)
+        if len(new_scans) == 1:
+            print(f"scanned 1 page: page {page_numbers[0]}")
+        else:
+            print(f"scanned {len(new_scans)} pages: {page_numbers[0]} to {page_numbers[-1]}")
+        print("view scanned files:")
+        print(f"  {get_image_viewer_argstr(new_scans, config)}")
+    else:
+        print("scanned 0 pages")
+
+    if len(scanned_files) < config.num_pages:
+        print(f"todo: continue scanning pages {len(scanned_files) + 1} to {config.num_pages}")
 
 
 if __name__ == "__main__":

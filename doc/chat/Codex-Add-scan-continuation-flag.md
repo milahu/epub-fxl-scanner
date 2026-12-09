@@ -524,3 +524,95 @@ Verified the filter against your examples and an empty-feeder error.
 [040-scan-pages.py](./bin/040-scan-pages.py) now uses one 80-column `tqdm` progress bar for routine output. It uses `config.num_pages` as the expected total, starts at the existing page count with `--continue`, and keeps counting if the scan exceeds the total. Scanner diagnostics still appear.
 
 Verified with a simulated resume that started at 1 of 3 pages and finished at 4.
+
+> ok, but now the output is too short, now i am missing the final summary like "scanned {N} pages" and "view scanned files: ..."
+>
+> also, if not all expected pages (config.num_pages) were scanned in this run, the script should also print a message like "todo: continue scanning pages {N+1} to {config.num_pages}"
+
+<details><summary>2 previous messages</summary>
+
+> I’ll restore the final scan count and viewer command for the current run. The reminder will use the cumulative batch count so it points to the remaining pages after a resume.
+>
+> <details><summary>Edited a file, ran a command</summary>
+>
+> - Wrote `./bin/040-scan-pages.py` (+10 -1)
+> - Ran `git diff --check
+> PYTHONPATH=/nix/store/0bksfalic5kr2payqrh0y6b9rm60sj39-python3.14-tqdm-4.68.4/lib/python3.14/site-packages PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
+> import io, json, os, runpy, subprocess, sys, tempfile
+> from pathlib import Path
+> from unittest.mock import patch
+> from types import SimpleNamespace
+> from contextlib import redirect_stdout, redirect_stderr
+>
+> main = runpy.run_path("bin/040-scan-pages.py")["main"]
+> config = SimpleNamespace(num_pages=4, page_num_width=3, scan_format="tiff",
+>     scan_resolution=600, scan_mode="Gray", scan_source="ADF",
+>     margined_scan_width_mm=162, margined_scan_height_mm=241)
+> popen = subprocess.Popen
+> with tempfile.TemporaryDirectory() as work:
+>     os.chdir(work)
+>     batch = Path("040-scan-pages.20261209T200931Z+0100")
+>     batch.mkdir()
+>     (batch / "001.tiff").touch()
+>     metadata = {k: getattr(config, k) for k in main.__globals__["SCAN_CONFIG_KEYS"] if hasattr(config, k)}
+>     (batch / "config.json").write_text(json.dumps(dict(metadata, first_page=1, scanned_file_count=1)))
+>
+>     def scan(cmd, **kwargs):
+>         page = int(next(arg.split("=")[1] for arg in cmd if arg.startswith("--batch-start=")))
+>         path = str(batch / f"{page:03}.tiff")
+>         return popen([sys.executable, "-c", "from pathlib import Path; import sys; Path(sys.argv[1]).touch(); print(sys.argv[1])", path], **kwargs)
+>
+>     def viewer(paths, config):
+>         return "viewer " + " ".join(path.name for path in paths)
+>
+>     with patch.dict(main.__globals__, load_config=lambda: config, get_image_viewer_argstr=viewer), patch.object(sys, "argv", ["040-scan-pages.py", "mock", "--continue"]), patch.object(subprocess, "Popen", side_effect=scan), redirect_stderr(io.StringIO()):
+>         for page in range(2, 5):
+>             out = io.StringIO()
+>             with redirect_stdout(out):
+>                 main()
+>             assert f"scanned 1 pages\nview scanned files:\n  viewer {page:03}.tiff" in out.getvalue()
+>             if page < 4:
+>                 assert f"todo: continue scanning pages {page + 1} to 4" in out.getvalue()
+>             else:
+>                 assert "todo:" not in out.getvalue()
+> PY`
+>
+> </details>
+</details>
+
+Restored the final summary and viewer command in [040-scan-pages.py](./bin/040-scan-pages.py). Both cover only the pages added in the current run.
+
+If the batch is still incomplete, the script prints a reminder such as `todo: continue scanning pages 65 to 100`. Verified with simulated resumed scans that the reminder disappears once the batch reaches `config.num_pages`.
+
+> ok, the finaly summary should be a bit more verbose.
+> for example, instead of "scanned 56 pages" it should print "scanned 56 pages: pages 151 to 206"
+
+<details><summary>2 previous messages</summary>
+
+> I’ll add the first and last page numbers from the current run to the final summary.
+>
+> <details><summary>Edited a file, ran a command</summary>
+>
+> - Wrote `./bin/040-scan-pages.py` (+7 -1)
+> - Ran `git diff --check; python3 -c 'import ast; from pathlib import Path; ast.parse(Path("bin/040-scan-pages.py").read_text())'`
+>
+> </details>
+</details>
+
+The final summary now includes the page range from the current run, for example `scanned 56 pages: pages 151 to 206`. A single page prints `scanned 1 page: page 151`.
+
+> ok, also before running the "scanimage" program, the script should announce "scanning from page {first_page}"
+
+<details><summary>2 previous messages</summary>
+
+> I’ll add the announcement before the progress bar and scanner start, using the resolved page number for both new and resumed scans.
+>
+> <details><summary>Edited a file, ran a command</summary>
+>
+> - Wrote `./bin/040-scan-pages.py` (+1 -0)
+> - Ran `git diff --check; python3 -c 'import ast; from pathlib import Path; ast.parse(Path("bin/040-scan-pages.py").read_text())'`
+>
+> </details>
+</details>
+
+The script now prints `scanning from page N` before starting `scanimage`, using the actual starting page for both new and resumed scans.
