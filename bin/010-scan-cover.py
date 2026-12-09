@@ -26,6 +26,7 @@ COVER_COMMANDS = {
     "f": "front",
     "ff": "front-flap",
     "f2": "front-flap",
+    "x": "extra",
 }
 
 
@@ -60,7 +61,7 @@ def scan_page(scanner_name, dst, part=None):
 def scan_interactively(scanner_name, dst):
     import readline  # Enables line editing and command history for input().
 
-    print("bb/b2: back flap, b: back, s: spine, f: front, ff/f2: front flap")
+    print("bb/b2: back flap, b: back, s: spine, f: front, ff/f2: front flap, x: extra")
     print("Enter repeats the last command. Ctrl-C clears the input. Ctrl-D exits.")
     last_part = None
     while True:

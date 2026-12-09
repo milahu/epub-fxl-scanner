@@ -361,3 +361,113 @@ In `010-scan-cover.py`, Ctrl+C now discards the current input and shows a fresh 
 The cover scanner prompt now supports Readline editing and search. Use Up and Down to browse commands from the current session, or Ctrl+R to search them. Edit any recalled command before pressing Enter to scan.
 
 Verified history navigation, line editing, Ctrl+C cancellation, and Ctrl+D exit in a terminal.
+
+> add another command:
+>
+> x = scan an extra cover page (ignored by the 016 script, used only in manual image processing)
+
+<details><summary>2 previous messages</summary>
+
+> I’ll add `x` for extra scans and make the processor skip them before it checks for new input.
+>
+> <details><summary>Edited 2 files, ran 4 commands</summary>
+>
+> - Wrote `./bin/010-scan-cover.py` (+2 -1)
+> - Wrote `./bin/016-process-cover.py` (+3 -2)
+> - Ran `source /tmp/hocr-score-env
+> OPENBLAS_NUM_THREADS=1 python3 - <<'PY'
+> from pathlib import Path
+> from tempfile import TemporaryDirectory
+> import contextlib, io, os, runpy, subprocess, sys
+> from types import SimpleNamespace
+>
+> repo = Path.cwd()
+> processor = runpy.run_path(str(repo / 'bin/016-process-cover.py'))['main']
+> g = processor.__globals__
+> g['load_config'] = lambda: SimpleNamespace(num_pages=5, front_cover_page=1, back_cover_page=5)
+> g['filename_of_page'] = lambda n, config: f'{n}.tiff'
+> used = []
+> def inspect(path):
+>     used.append(path.name)
+>     return SimpleNamespace(path=path)
+> g['inspect_scan'] = inspect
+> with TemporaryDirectory() as work:
+>     os.chdir(work)
+>     fake = Path('scanimage')
+>     fake.write_text('#!/bin/sh\nfor arg do\n case "$arg" in --output-file=*) touch "${arg#*=}" ;; esac\ndone\n')
+>     fake.chmod(0o755)
+>     env = dict(os.environ, PATH=f'{work}:{os.environ["PATH"]}')
+>     scanner = [sys.executable, repo / 'bin/010-scan-cover.py', 'fake']
+>     subprocess.run(scanner, input='f\ns\nb\nx\n\n', text=True, env=env, check=True, capture_output=True)
+>     scans = Path('010-scan-cover')
+>     assert len(list(scans.glob('*-extra.tiff'))) == 2
+>     sys.argv = ['016-process-cover.py']
+>     def write_outputs(selected, config, dst, merge_dst, page_names):
+>         assert set(selected) == {'front', 'spine', 'back'}
+>         for directory in (dst, merge_dst):
+>             directory.mkdir()
+>         for name in ('front', 'back', 'spine', 'backspine'):
+>             (dst / f'{name}.tiff').touch()
+>         for name in page_names.values():
+>             (merge_dst / name).touch()
+>     g['write_outputs'] = write_outputs
+>     processor()
+>     assert len(used) == 3 and all(not name.endswith('-extra.tiff') for name in used)
+>     subprocess.run(scanner, input='x\n', text=True, env=env, check=True, capture_output=True)
+>     output = io.StringIO()
+>     with contextlib.redirect_stdout(output):
+>         processor()
+>     assert output.getvalue().strip() == 'nothing to do'
+> print('Extra scans are saved, repeatable, and ignored by cover processing')
+> PY
+> git diff --check`
+> - Ran `rg -n 'extra|f2' bin/010-scan-cover.py bin/016-process-cover.py; git diff --check; git status --short -- bin/010-scan-cover.py bin/016-process-cover.py`
+> - Ran `cat bin/010-scan-cover.py; type touch`
+> - Ran `source /tmp/hocr-score-env
+> OPENBLAS_NUM_THREADS=1 python3 - <<'PY'
+> from pathlib import Path
+> from tempfile import TemporaryDirectory
+> from types import SimpleNamespace
+> import contextlib, io, os, runpy, subprocess, sys
+> repo = Path.cwd()
+> main = runpy.run_path(str(repo / 'bin/016-process-cover.py'))['main']
+> g = main.__globals__
+> g['load_config'] = lambda: SimpleNamespace(num_pages=5, front_cover_page=1, back_cover_page=5)
+> g['filename_of_page'] = lambda n, config: f'{n}.tiff'
+> def inspect(path):
+>     assert not path.name.endswith('-extra.tiff')
+>     return SimpleNamespace(path=path)
+> g['inspect_scan'] = inspect
+> def write(selected, config, dst, merge, pages):
+>     assert set(selected) == {'front', 'spine', 'back'}
+>     dst.mkdir()
+>     merge.mkdir()
+>     for part in ('front', 'back', 'spine', 'backspine'):
+>         (dst / f'{part}.tiff').touch()
+>     for filename in pages.values():
+>         (merge / filename).touch()
+> g['write_outputs'] = write
+> with TemporaryDirectory() as work:
+>     os.chdir(work)
+>     fake = Path('scanimage')
+>     fake.write_text('#!/bin/sh\nfor arg do\n case "$arg" in --output-file=*) touch "${arg#*=}" ;; esac\ndone\n')
+>     fake.chmod(0o755)
+>     env = dict(os.environ, PATH=f'{work}:{os.environ["PATH"]}')
+>     scanner = [sys.executable, repo / 'bin/010-scan-cover.py', 'fake']
+>     result = subprocess.run(scanner, input='f\ns\nb\nx\n\n', text=True, env=env, check=True, capture_output=True)
+>     assert sum(line.startswith('Saved ') and line.endswith('-extra.tiff') for line in result.stdout.splitlines()) == 2
+>     assert list(Path('010-scan-cover').glob('*-extra.tiff'))
+>     sys.argv = ['016-process-cover.py']
+>     main()
+>     subprocess.run(scanner, input='x\n', text=True, env=env, check=True, capture_output=True)
+>     output = io.StringIO()
+>     with contextlib.redirect_stdout(output):
+>         main()
+>     assert output.getvalue().strip() == 'nothing to do'
+> print('Extra scan, repeat, processing exclusion, and no-op checks passed')
+> PY`
+>
+> </details>
+</details>
+
+Type `x` and press Enter to scan an extra cover page as `<timestamp>-extra.tiff` for manual processing. `016-process-cover.py` skips extra scans, so adding one won’t trigger reprocessing. Verified with a simulated scanner.
