@@ -3,6 +3,7 @@
 import os
 import sys
 import argparse
+import io
 import json
 import re
 import shlex
@@ -97,6 +98,36 @@ def get_scanner_usb_metadata(scanner_name, usb_devices=Path("/sys/bus/usb/device
     return metadata
 
 
+SCAN_TIMESTAMP_FORMAT = "%Y%m%dT%H%M%SZ%z"
+SCANIMAGE_STATUS = re.compile(
+    r"Scanning page [0-9]+"
+    r"|Scanned page [0-9]+\. \(scanner status = 5\)"
+    # The batch summary can count the final attempt to read an empty feeder.
+    r"|Batch terminated, [0-9]+ pages? scanned"
+)
+
+
+def find_last_scan():
+    prefix = f"{Path(__file__).stem}."
+    scans = []
+    for batch in Path.cwd().glob(f"{prefix}*"):
+        if not batch.is_dir():
+            continue
+        try:
+            timestamp = datetime.strptime(batch.name.removeprefix(prefix), SCAN_TIMESTAMP_FORMAT)
+        except ValueError:
+            continue
+        scans.append((timestamp, Path(batch.name)))
+    return max(scans)[1] if scans else None
+
+
+def get_scanned_files(batch, scan_format):
+    return sorted(
+        path for path in batch.glob(f"*.{scan_format}")
+        if path.is_file() and re.fullmatch(r"[0-9]+", path.stem)
+    )
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -109,20 +140,61 @@ def main():
     parser.add_argument(
         "first_page",
         type=int,
+        nargs="?",
         help=(
             "the first page number of this batch of pages."
             " most books start with page number 1."
         )
     )
+    parser.add_argument(
+        "--continue",
+        dest="continue_scan",
+        action="store_true",
+        help="resume the latest incomplete scan at the next page",
+    )
     args = parser.parse_args()
 
     assert args.scanner_name.strip(), "error: empty scanner name"
 
-    config = load_config()
+    if not args.continue_scan and args.first_page is None:
+        parser.error("first_page is required for a new scan")
 
-    timestamp = datetime.now().astimezone().strftime("%Y%m%dT%H%M%SZ%z")
-    batch = Path(f"{Path(__file__).stem}.{timestamp}")
-    batch.mkdir()
+    config = load_config()
+    scan_config = {
+        key: getattr(config, key)
+        for key in SCAN_CONFIG_KEYS
+        if hasattr(config, key)
+    }
+
+    first_page = args.first_page
+    existing_scans = set()
+    if args.continue_scan:
+        batch = find_last_scan()
+        if batch is None:
+            parser.error("no previous scan found")
+        metadata_path = batch / "config.json"
+        try:
+            metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            parser.error(f"cannot read {metadata_path}: {error}")
+        if not isinstance(metadata, dict) or type(metadata.get("first_page")) is not int:
+            parser.error(f"invalid scan metadata in {metadata_path}")
+        saved_config = {key: metadata[key] for key in SCAN_CONFIG_KEYS if key in metadata}
+        if saved_config != scan_config:
+            parser.error(f"current scan settings differ from {metadata_path}")
+
+        existing_scans = set(get_scanned_files(batch, config.scan_format))
+        scanned_pages = {int(path.stem) for path in existing_scans}
+        if len(scanned_pages) >= config.num_pages:
+            parser.error(f"{batch} already contains {len(scanned_pages)} scanned pages")
+        first_page = max(scanned_pages, default=metadata["first_page"] - 1) + 1
+        if args.first_page is not None and args.first_page != first_page:
+            parser.error(f"--continue must start at page {first_page}")
+    else:
+        timestamp = datetime.now().astimezone().strftime(SCAN_TIMESTAMP_FORMAT)
+        batch = Path(f"{Path(__file__).stem}.{timestamp}")
+        batch.mkdir()
+        metadata_path = batch / "config.json"
     print(f"scanning to {batch}")
 
     page_num_fmt = f"%0{config.page_num_width}d"
@@ -146,46 +218,47 @@ def main():
         "-x", str(config.margined_scan_width_mm),
         "-y", str(config.margined_scan_height_mm),
         f"--batch={batch / (page_num_fmt + '.' + config.scan_format)}",
-        "--progress",
         "--batch-print",
-        f"--batch-start={args.first_page}",
+        f"--batch-start={first_page}",
     ]
 
-    metadata = {
-        key: getattr(config, key)
-        for key in SCAN_CONFIG_KEYS
-        if hasattr(config, key)
-    }
-    metadata.update(get_scanner_usb_metadata(args.scanner_name))
-    metadata.update(
-        first_page=args.first_page,
-        cmd=cmd,
-        returncode=None,
-    )
+    if not args.continue_scan:
+        metadata = scan_config
+        metadata.update(get_scanner_usb_metadata(args.scanner_name))
+        metadata.update(first_page=first_page, cmd=cmd, returncode=None)
 
     t1 = time.time()
 
     print("+", shlex.join(cmd))
     try:
-        proc = subprocess.run(cmd)
-        metadata["returncode"] = proc.returncode
+        with subprocess.Popen(cmd, stderr=subprocess.PIPE) as proc:
+            # Preserve carriage returns so scanimage can update progress in place.
+            with io.TextIOWrapper(proc.stderr, errors="replace", newline="") as scanner_stderr:
+                for line in scanner_stderr:
+                    if not SCANIMAGE_STATUS.fullmatch(line.rstrip("\r\n")):
+                        sys.stderr.write(line)
+                        sys.stderr.flush()
+            returncode = proc.wait()
+        if not args.continue_scan:
+            metadata["returncode"] = returncode
     finally:
-        scanned_files = sorted(batch.glob(f"*.{config.scan_format}"))
+        scanned_files = get_scanned_files(batch, config.scan_format)
         metadata["scanned_file_count"] = len(scanned_files)
-        (batch / "config.json").write_text(
+        metadata_path.write_text(
             json.dumps(metadata, indent=2) + "\n", encoding="utf-8"
         )
 
     print("-" * 80)
 
-    if proc.returncode != 0:
-        print(f"scanimage failed with returncode {proc.returncode}")
+    if returncode != 0:
+        print(f"scanimage failed with returncode {returncode}")
 
-    print(f"scanned {len(scanned_files)} pages in {int(time.time() - t1)} seconds")
+    new_scans = [path for path in scanned_files if path not in existing_scans]
+    print(f"scanned {len(new_scans)} pages in {int(time.time() - t1)} seconds")
 
-    if scanned_files:
+    if new_scans:
         print("view scanned files:")
-        print(f"  {get_image_viewer_argstr(scanned_files, config)}")
+        print(f"  {get_image_viewer_argstr(new_scans, config)}")
 
     print(f"done {batch}")
 
