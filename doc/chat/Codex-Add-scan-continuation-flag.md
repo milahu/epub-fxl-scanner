@@ -446,3 +446,81 @@ Removed `--progress` from [040-scan-pages.py](./bin/040-scan-pages.py). Per-page
 Successful pages now print only their image paths. [040-scan-pages.py](./bin/040-scan-pages.py) hides `Scanning page N` and the routine `scanner status = 5` message while preserving scanner errors and other status codes.
 
 Verified the filter against your examples and an empty-feeder error.
+
+> ok, now lets make the output even more compact. lets show only a live progress bar, using the "tqdm" library, with a fixed width of 80 columns. the expected total number of pages is config.num_pages, but the actual number of scanned pages can be bigger than that. in the "continue" mode, the script should show the full progress bar (still using config.num_pages as the expected total number of pages, and the initial progress should reflect the number of existing pages)
+
+<details><summary>2 previous messages</summary>
+
+> I’ll replace the image-path output with an 80-column `tqdm` bar. Resumed scans will start at the existing page count, and the counter will keep advancing past the expected total if more pages are scanned.
+>
+> <details><summary>Edited a file, explored 2 searches, 2 lists, ran 3 commands</summary>
+>
+> - Ran `rg -n 'tqdm|batch-print' bin pyproject.toml flake.nix; sed -n '195,280p' bin/040-scan-pages.py; python3 -c 'import tqdm'`
+>
+> <details><summary>Explored 2 searches, 2 lists</summary>
+>
+> - Searched for `tqdm`
+> - Listed files
+> - Listed files in `store`
+> - Searched for `tqdm`
+>
+> </details>
+>
+> - Wrote `./bin/040-scan-pages.py` (+22 -33)
+>
+> - Ran `python3 -V; rg -n tqdm shell.nix; strings /run/current-system/sw/bin/scanimage | rg 'numbering from|incrementing'; git diff --check; ls -d /nix/store/*-python3.*-tqdm-*/lib/python*/site-packages | head -15`
+>
+> - Ran `PYTHONPATH=/nix/store/0bksfalic5kr2payqrh0y6b9rm60sj39-python3.14-tqdm-4.68.4/lib/python3.14/site-packages PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
+> import runpy, io, os, sys, json, tempfile, subprocess
+> from pathlib import Path
+> from unittest.mock import patch
+> from types import SimpleNamespace
+> from contextlib import redirect_stdout, redirect_stderr
+>
+> main = runpy.run_path("bin/040-scan-pages.py")["main"]
+> config = SimpleNamespace(num_pages=3, page_num_width=3, scan_format="tiff",
+>     scan_resolution=600, scan_mode="Gray", scan_source="ADF",
+>     margined_scan_width_mm=162, margined_scan_height_mm=241)
+> popen = subprocess.Popen
+> with tempfile.TemporaryDirectory() as work:
+>     os.chdir(work)
+>     batch = Path("040-scan-pages.20261209T200931Z+0100")
+>     batch.mkdir()
+>     (batch / "001.tiff").touch()
+>     metadata_path = batch / "config.json"
+>     metadata = {k: getattr(config, k) for k in main.__globals__["SCAN_CONFIG_KEYS"] if hasattr(config, k)}
+>     metadata_path.write_text(json.dumps(dict(metadata, first_page=1, scanned_file_count=1)))
+>
+>     def scan(cmd, **kwargs):
+>         assert "--batch-start=2" in cmd
+>         child = """
+> import sys
+> from pathlib import Path
+> print("Scanning infinity pages, incrementing by 1, numbering from 2", file=sys.stderr)
+> for page in range(2, 5):
+>     path = Path(sys.argv[1], f"{page:03}.tiff")
+>     path.touch()
+>     print(path, flush=True)
+> print("scanimage: test diagnostic", file=sys.stderr)
+> print("Batch terminated, 4 pages scanned", file=sys.stderr)
+> """
+>         return popen([sys.executable, "-c", child, str(batch)], **kwargs)
+>
+>     out, err = io.StringIO(), io.StringIO()
+>     with patch.dict(main.__globals__, load_config=lambda: config), patch.object(sys, "argv", ["040-scan-pages.py", "mock", "--continue"]), patch.object(subprocess, "Popen", side_effect=scan), redirect_stdout(out), redirect_stderr(err):
+>         main()
+>     assert out.getvalue() == ""
+>     display = err.getvalue()
+>     assert "1/3" in display and "4page" in display and "test diagnostic" in display, display
+>     assert "Batch terminated" not in display and "Scanning infinity" not in display
+>     assert "004.tiff" not in display and json.loads(metadata_path.read_text())["scanned_file_count"] == 4
+>     assert all(len(line) <= 80 for line in display.splitlines()), display
+> PY
+> git diff --check`
+>
+> </details>
+</details>
+
+[040-scan-pages.py](./bin/040-scan-pages.py) now uses one 80-column `tqdm` progress bar for routine output. It uses `config.num_pages` as the expected total, starts at the existing page count with `--continue`, and keeps counting if the scan exceeds the total. Scanner diagnostics still appear.
+
+Verified with a simulated resume that started at 1 of 3 pages and finished at 4.

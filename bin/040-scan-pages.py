@@ -3,14 +3,13 @@
 import os
 import sys
 import argparse
-import io
 import json
 import re
-import shlex
 import subprocess
-import time
 from datetime import datetime
 from pathlib import Path
+
+from tqdm import tqdm
 
 # also import files from parent dir
 sys.path.insert(0, f"{os.path.dirname(os.path.dirname(__file__))}/src")
@@ -18,10 +17,7 @@ sys.path.insert(0, f"{os.path.dirname(os.path.dirname(__file__))}/src")
 # prefer to import files from workdir
 sys.path.insert(0, f"{os.getcwd()}/src")
 
-from epub_fxl_scanner.shared import (
-    load_config,
-    get_image_viewer_argstr,
-)
+from epub_fxl_scanner.shared import load_config
 
 
 SCAN_CONFIG_KEYS = (
@@ -100,7 +96,8 @@ def get_scanner_usb_metadata(scanner_name, usb_devices=Path("/sys/bus/usb/device
 
 SCAN_TIMESTAMP_FORMAT = "%Y%m%dT%H%M%SZ%z"
 SCANIMAGE_STATUS = re.compile(
-    r"Scanning page [0-9]+"
+    r"Scanning (?:infinity|[0-9]+) pages?, incrementing by [0-9]+, numbering from [0-9]+"
+    r"|Scanning page [0-9]+"
     r"|Scanned page [0-9]+\. \(scanner status = 5\)"
     # The batch summary can count the final attempt to read an empty feeder.
     r"|Batch terminated, [0-9]+ pages? scanned"
@@ -195,9 +192,8 @@ def main():
         batch = Path(f"{Path(__file__).stem}.{timestamp}")
         batch.mkdir()
         metadata_path = batch / "config.json"
-    print(f"scanning to {batch}")
-
     page_num_fmt = f"%0{config.page_num_width}d"
+    batch_pattern = str(batch / (page_num_fmt + "." + config.scan_format))
 
     scanimage_scan_format = config.scan_format
     if scanimage_scan_format == "jpg":
@@ -217,7 +213,7 @@ def main():
         "--AutoDeskew=no",
         "-x", str(config.margined_scan_width_mm),
         "-y", str(config.margined_scan_height_mm),
-        f"--batch={batch / (page_num_fmt + '.' + config.scan_format)}",
+        f"--batch={batch_pattern}",
         "--batch-print",
         f"--batch-start={first_page}",
     ]
@@ -227,17 +223,21 @@ def main():
         metadata.update(get_scanner_usb_metadata(args.scanner_name))
         metadata.update(first_page=first_page, cmd=cmd, returncode=None)
 
-    t1 = time.time()
-
-    print("+", shlex.join(cmd))
+    next_page = first_page
     try:
-        with subprocess.Popen(cmd, stderr=subprocess.PIPE) as proc:
-            # Preserve carriage returns so scanimage can update progress in place.
-            with io.TextIOWrapper(proc.stderr, errors="replace", newline="") as scanner_stderr:
-                for line in scanner_stderr:
-                    if not SCANIMAGE_STATUS.fullmatch(line.rstrip("\r\n")):
-                        sys.stderr.write(line)
-                        sys.stderr.flush()
+        with (
+            tqdm(total=config.num_pages, initial=len(existing_scans), ncols=80, unit="page") as progress,
+            subprocess.Popen(
+                cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+            ) as proc,
+        ):
+            for line in proc.stdout:
+                message = line.rstrip("\n")
+                if message == batch_pattern % next_page:
+                    progress.update()
+                    next_page += 1
+                elif not SCANIMAGE_STATUS.fullmatch(message):
+                    progress.write(message, file=sys.stderr)
             returncode = proc.wait()
         if not args.continue_scan:
             metadata["returncode"] = returncode
@@ -248,19 +248,8 @@ def main():
             json.dumps(metadata, indent=2) + "\n", encoding="utf-8"
         )
 
-    print("-" * 80)
-
     if returncode != 0:
-        print(f"scanimage failed with returncode {returncode}")
-
-    new_scans = [path for path in scanned_files if path not in existing_scans]
-    print(f"scanned {len(new_scans)} pages in {int(time.time() - t1)} seconds")
-
-    if new_scans:
-        print("view scanned files:")
-        print(f"  {get_image_viewer_argstr(new_scans, config)}")
-
-    print(f"done {batch}")
+        print(f"scanimage failed with returncode {returncode}", file=sys.stderr)
 
 
 if __name__ == "__main__":
