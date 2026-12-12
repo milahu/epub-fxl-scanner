@@ -12,6 +12,7 @@
 # translator = ""
 # contributor = ""
 # subject = ""
+# publisher = ""
 # publisher = { name = "", url = "" }
 # publisher_url = ""
 # date = 2025
@@ -24,9 +25,8 @@
 # goodreads = 0
 # store_url = ""
 # cover_image = "075-level/001.tiff"
-# description = """
-# Book description.
-# """
+description = """
+"""
 
 # number of pages between front cover and back cover
 # NOTE this can be more than "extent" due to extra empty pages
