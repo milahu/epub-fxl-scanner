@@ -392,8 +392,10 @@ def main():
         config = load_config()
         if config.num_pages == 0:
             raise ValueError("config.num_pages is zero. hint: update config.toml")
-        page_names = {"front": filename_of_page(config.front_cover_page, config),
-                      "backspine": filename_of_page(config.back_cover_page, config)}
+        page_names = {
+            "front": filename_of_page(config.cover_outside_front_page, config),
+            "backspine": filename_of_page(config.cover_outside_backspine_page, config),
+        }
         if page_names["front"] == page_names["backspine"]:
             raise ValueError("front and back cover page numbers must differ")
 

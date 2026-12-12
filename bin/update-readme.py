@@ -194,7 +194,7 @@ def readme_sections(config):
         sections["description"] = "\n\n".join(description)
     if config.store_url:
         sections["store-url"] = config.store_url
-    cover = config.cover_image or config.front_cover_page
+    cover = config.cover_image or config.main_book_cover_page
     if isinstance(cover, int) and cover:
         # resolve cover page number to cover image path
         page_num = cover

@@ -32,16 +32,47 @@
 # NOTE this can be more than "extent" due to extra empty pages
 num_pages = 0
 
+# paperback, aka: softcover, softback, perfect binding
+# hardcover, aka: hardback, hardbound, casebound, case and jacket
+cover_type = "paperback"
+# cover_type = "hardcover"
+# cover_type = "none"
+
 # Cover pages follow the content pages.
-front_cover_page = { expr = "{num_pages} + 1" }
-back_cover_page = { expr = "{num_pages} + 2" }
+# for hardcover books:
+# the four cover pages are the four "case" pages
+# optionally followed by the four "jacket" pages
 
-# The spine shares the back cover page.
-spine_cover_page = { expr = "{back_cover_page}" }
-spine_width_px = 0
+# FIXME migrate from old config:
+# front_cover_page = { expr = "{num_pages} + 1" }
+# back_cover_page = { expr = "{num_pages} + 2" }
 
-front_flap_page = 0
-back_flap_page = 0
+# new default config:
+# NOTE the "inside" cover pages are optional
+# NOTE this is the "case" of the hardcover
+#   because only some hardcover books have a "jacket"
+# NOTE cover_outside_front_page is "the book cover" in readme.md
+
+# inside, aka: flaps, french flaps, gatefold cover style
+# if false, the inside cover pages are empty
+cover_has_inside = false
+
+# cover_inside_back_page = { expr = "{num_pages} + 1" }
+# cover_outside_backspine_page = { expr = "{num_pages} + 2" }
+# cover_outside_front_page = { expr = "{num_pages} + 3" }
+# cover_inside_front_page = { expr = "{num_pages} + 4" }
+
+# some hardcover books have a "dust jacket"
+cover_has_jacket = false
+
+# NOTE only hardcover books can have a "jacket"
+# NOTE if jacket_outside_front_page exists
+#   then that should be used as "the book cover" in readme.md
+# NOTE the jacket "flaps" are called the jacket "inside"
+# jacket_inside_back_page = { expr = "{num_pages} + 5" }
+# jacket_outside_backspine_page = { expr = "{num_pages} + 6" }
+# jacket_outside_front_page = { expr = "{num_pages} + 7" }
+# jacket_inside_front_page = { expr = "{num_pages} + 8" }
 
 extra_cover_pages = []
 

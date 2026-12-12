@@ -445,33 +445,70 @@ def load_config(config_path=config_path, base_config=None):
     if not hasattr(config, "grayscale_pages"):
         config.grayscale_pages = []
 
-    for name, value in (
-        ("front_cover_page", config.num_pages + 1),
-        ("back_cover_page", config.num_pages + 2),
-        ("front_flap_page", 0),
-        ("back_flap_page", 0),
-        ("extra_cover_pages", []),
-    ):
-        settings.setdefault(name, value)
-    settings.setdefault("spine_cover_page", config.back_cover_page)
+    if hasattr(config, "front_cover_page"):
+        raise ValueError(f"FIXME migrate config to: cover_outside_front_page = {config.front_cover_page}")
+
+    if hasattr(config, "back_cover_page"):
+        raise ValueError(f"FIXME migrate config to: cover_outside_backspine_page = {config.back_cover_page}")
+
+    if not hasattr(config, "cover_has_inside"):
+        config.cover_has_inside = False
+
+    if not hasattr(config, "cover_inside_back_page"):
+        config.cover_inside_back_page = config.num_pages + 1
+
+    if not hasattr(config, "cover_outside_backspine_page"):
+        config.cover_outside_backspine_page = config.cover_inside_back_page + 1
+
+    if not hasattr(config, "cover_outside_front_page"):
+        config.cover_outside_front_page = config.cover_inside_back_page + 2
+
+    if not hasattr(config, "cover_inside_front_page"):
+        config.cover_inside_front_page = config.cover_inside_back_page + 3
+
+    if not hasattr(config, "cover_has_jacket"):
+        config.cover_has_jacket = False
+
+    if not hasattr(config, "jacket_inside_back_page"):
+        # we have 4 cover pages, now we add 4 jacket pages
+        config.jacket_inside_back_page = config.num_pages + 4 + 1
+
+    if not hasattr(config, "jacket_outside_backspine_page"):
+        config.jacket_outside_backspine_page = config.jacket_inside_back_page + 1
+
+    if not hasattr(config, "jacket_outside_front_page"):
+        config.jacket_outside_front_page = config.jacket_inside_back_page + 2
+
+    if not hasattr(config, "jacket_inside_front_page"):
+        config.jacket_inside_front_page = config.jacket_inside_back_page + 3
+
+    config.main_book_cover_page = config.cover_outside_front_page
+    if config.cover_has_jacket:
+        config.main_book_cover_page = config.jacket_outside_front_page
 
     if not hasattr(config, "cover_pages"):
         config.cover_pages = []
-        possible_cover_pages = [
-            config.front_cover_page,
-            config.back_cover_page,
-        ]
-        if config.spine_cover_page != config.back_cover_page:
-            # the cover spine is on a separate page
-            # not joined with the cover back
-            possible_cover_pages += [config.spine_cover_page]
-        possible_cover_pages += [
-            config.front_flap_page,
-            config.back_flap_page,
-        ]
-        for page_num in possible_cover_pages:
-            if not page_num: continue
-            config.cover_pages.append(page_num)
+        if config.cover_has_inside:
+            config.cover_pages.extend([
+                config.cover_inside_back_page,
+                config.cover_outside_backspine_page,
+                config.cover_outside_front_page,
+                config.cover_inside_front_page,
+            ])
+        else:
+            config.cover_pages.extend([
+                config.cover_outside_backspine_page,
+                config.cover_outside_front_page,
+            ])
+
+        if config.cover_has_jacket:
+            config.cover_pages.extend([
+                config.jacket_inside_back_page,
+                config.jacket_outside_backspine_page,
+                config.jacket_outside_front_page,
+                config.jacket_inside_front_page,
+            ])
+
         if config.extra_cover_pages:
             config.cover_pages.extend(config.extra_cover_pages)
 
