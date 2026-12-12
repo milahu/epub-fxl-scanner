@@ -236,7 +236,9 @@ def load_config(config_path=config_path, base_config=None):
         # assume that a width of 5 mm was removed by unbinding the book
         config.unbinded_page_width_mm = config.page_width_mm - 5
 
+    # NOTE this creates a two-way-binding between settings and config
     settings = vars(config)
+
     settings.setdefault("book_width_mm", config.page_width_mm + 0.5)
     settings.setdefault("book_height_mm", config.page_height_mm)
     if "pages_block_depth_mm" in settings:
