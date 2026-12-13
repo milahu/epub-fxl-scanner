@@ -229,12 +229,22 @@ def main():
 
     print(f"scanning from page {first_page}", flush=True)
     next_page = first_page
+    tqdm_kwargs = dict(
+        total=config.num_pages,
+        initial=len(existing_scans),
+        ncols=80,
+        unit="page",
+    )
+    popen_kwargs = dict(
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+    )
     try:
         with (
-            tqdm(total=config.num_pages, initial=len(existing_scans), ncols=80, unit="page") as progress,
-            subprocess.Popen(
-                cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
-            ) as proc,
+            tqdm(**tqdm_kwargs) as progress,
+            subprocess.Popen(cmd, **popen_kwargs) as proc,
         ):
             for line in proc.stdout:
                 message = line.rstrip("\n")
