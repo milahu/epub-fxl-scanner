@@ -205,7 +205,17 @@ def readme_sections(config):
     if isinstance(cover, (str, Path)) and cover:
         # TODO when do we need angle brackets "<...>" around "{cover}"
         # sections["cover-image"] = f"![{book_name}](<{cover}>)"
-        sections["cover-image"] = f"![{book_name}]({cover})"
+        # sections["cover-image"] = f"![{book_name}]({cover})"
+        # use the original book cover size
+        book_height_px = config.book_height_mm * 96 / 25.4
+        sections["cover-image"] = (
+            f'<img src="{cover}"'
+            f' height="{round(book_height_px)}"'
+            f' data-height-mm="{config.book_height_mm}"'
+            # TODO escape doublequotes in book_name
+            f' title="{book_name}"'
+            f'>'
+        )
     if config.git_repo_mirror_urls is not None:
         sections["mirrors-list"] = "\n".join(
             f"- {url}" for url in config.git_repo_mirror_urls
