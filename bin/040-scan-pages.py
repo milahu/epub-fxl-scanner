@@ -166,6 +166,7 @@ def main():
     first_page = args.first_page
     existing_scans = set()
     if args.continue_scan:
+        assert config.num_pages != 0
         batch = find_last_scan()
         if batch is None:
             parser.error("no previous scan found")
