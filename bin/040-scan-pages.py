@@ -196,6 +196,9 @@ def main():
     page_num_fmt = f"%0{config.page_num_width}d"
     batch_pattern = str(batch / (page_num_fmt + "." + config.scan_format))
 
+    if config.num_pages == 0:
+        print("note: config.num_pages is zero")
+
     scanimage_scan_format = config.scan_format
     if scanimage_scan_format == "jpg":
         # scanimage expects "jpeg"
