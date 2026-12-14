@@ -1,5 +1,15 @@
 #!/usr/bin/env python3
 
+# TODO use different config.scan_mode values for different pages
+# scan_mode_grayscale = "True Gray"
+# scan_mode_color = "24bit Color[Fast]"
+# scan config.color_pages with scan_mode = config.scan_mode_color
+# scan all other pages with scan_mode = config.scan_mode_grayscale
+# why: scan faster
+# color scans are 3 times slower than grayscale scans
+# so scanning the whole book in color
+# for just a few color pages is a waste of time
+
 import os
 import sys
 import argparse
