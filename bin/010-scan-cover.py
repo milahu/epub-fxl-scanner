@@ -7,6 +7,9 @@ import time
 from pathlib import Path
 
 
+# TODO move config to config.toml
+# scan_format, scan_resolution, scan_mode
+
 # JPEG: compressed, lossy
 # scan_format = "jpg"
 
