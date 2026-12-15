@@ -29,11 +29,19 @@ def main():
         subprocess.run([*lp, *sys.argv[1:], pdf], check=True)
         return
 
+    # the page before page one is page zero
+    zero_page = (
+        config.main_part_cover_page
+        or
+        config.main_book_cover_page
+    )
+    print(f"zero_page: {zero_page}")
+
     # Put page 1 on the right, with the cover to its left.
     with TemporaryDirectory() as temp_dir:
         print_pdf = str(Path(temp_dir) / "081-img2pdf-print.with-cover.pdf")
         subprocess.run(
-            ["pdftk", pdf, "cat", str(config.main_book_cover_page), "1-end", "output", print_pdf],
+            ["pdftk", pdf, "cat", str(zero_page), "1-end", "output", print_pdf],
             check=True,
         )
         subprocess.run(
