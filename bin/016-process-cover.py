@@ -31,6 +31,8 @@ from epub_fxl_scanner.shared import filename_of_page, load_config
 COVER_NAMES = ("front", "back", "spine")
 FLAP_NAMES = ("front-flap", "back-flap")
 IMAGE_SUFFIXES = {".tif", ".tiff", ".jpg", ".jpeg", ".png", ".avif"}
+# 010-scan-cover.py uses 600 DPI independently of the page scanner.
+COVER_SCAN_DPI = 600
 
 
 def cover_part(path):
@@ -40,6 +42,12 @@ def cover_part(path):
     if timestamp.isdecimal() and part:
         return part
     return None
+
+
+def matches_selection(path, part, value):
+    return (value in (path.name, path.stem)
+            or (part is not None and value == path.stem.partition("-")[0])
+            or Path(value).resolve() == path.resolve())
 
 
 def workdir_path(path):
@@ -171,12 +179,29 @@ def refine_quad(corners, image, min_contrast):
     return side_lines_to_corners(lines)
 
 
-def detect_cover(preview):
+def matches_spine_size(corners, expected_size):
+    lengths = np.linalg.norm(np.roll(corners, -1, axis=0) - corners, axis=1)
+    width, height = (lengths[:2] + lengths[2:]) / 2
+    expected_width, expected_height = expected_size
+    # Allow for rounded spines and approximate measurements in config.toml.
+    return (0.65 * expected_width <= width <= 1.35 * expected_width
+            and 0.9 * expected_height <= height <= 1.1 * expected_height)
+
+
+def detect_cover(preview, expected_spine=None):
     smooth = cv2.medianBlur(preview, 5)
     color = smooth.astype(np.int16)
     chroma = cv2.cvtColor(smooth, cv2.COLOR_BGR2LAB)[:, :, 1:].astype(np.int16)
     close_kernel = np.ones((9, 9), np.uint8)
     open_kernel = np.ones((5, 5), np.uint8)
+    mask_kernels = [(close_kernel, open_kernel)]
+    if expected_spine is not None:
+        # A smaller close leaves narrow gaps between the spine and cans.
+        # A tall opening removes shorter objects where those gaps are closed.
+        upright_kernel = np.ones((max(1, round(expected_spine[1] * 0.225) * 2 + 1), 1),
+                                 np.uint8)
+        mask_kernels = [(np.ones((3, 3), np.uint8), open_kernel),
+                        (close_kernel, upright_kernel)]
     best = None
     # Chroma can separate a cover from unevenly lit fabric. Color distance
     # also uses brightness and can separate neutral artwork from the backing.
@@ -186,35 +211,49 @@ def detect_cover(preview):
         border = np.concatenate((features[0], features[-1], features[:, 0], features[:, -1]))
         distance = np.max(np.abs(features - np.median(border, axis=0)), axis=2)
         for threshold in thresholds:
-            mask = (distance > threshold).astype(np.uint8)
-            mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, close_kernel)
-            mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, open_kernel)
-            contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-            for contour in sorted(contours, key=cv2.contourArea, reverse=True)[:5]:
-                if cv2.contourArea(contour) < 300:
-                    break
-                fitted = fit_cover_quad(contour)
-                if fitted is None:
-                    continue
-                corners, coverage = fitted
-                score = score_quad(corners, coverage, color)
-                if best is None or score > best[0]:
-                    best = score, corners, coverage, features, min_contrast
+            foreground = (distance > threshold).astype(np.uint8)
+            for closing, opening in mask_kernels:
+                mask = cv2.morphologyEx(foreground, cv2.MORPH_CLOSE, closing)
+                mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, opening)
+                contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+                if expected_spine is None:
+                    contours = sorted(contours, key=cv2.contourArea, reverse=True)[:5]
+                for contour in contours:
+                    if cv2.contourArea(contour) < 300:
+                        continue
+                    if expected_spine is not None:
+                        _, _, _, height = cv2.boundingRect(contour)
+                        if height < expected_spine[1] * 0.9:
+                            continue
+                    fitted = fit_cover_quad(contour)
+                    if fitted is None:
+                        continue
+                    corners, coverage = fitted
+                    if expected_spine is not None and not matches_spine_size(corners, expected_spine):
+                        continue
+                    score = score_quad(corners, coverage, color)
+                    if best is None or score > best[0]:
+                        best = score, corners, coverage, features, min_contrast
     if best is None or best[0] < 2:
         return None
     _, corners, coverage, features, min_contrast = best
     refined = refine_quad(corners, features, min_contrast)
     if (refined is not None and cv2.isContourConvex(refined)
-            and np.max(np.linalg.norm(refined - corners, axis=1)) <= 12):
+            and np.max(np.linalg.norm(refined - corners, axis=1)) <= 12
+            and (expected_spine is None or matches_spine_size(refined, expected_spine))):
         corners = refined
     return corners, coverage
 
 
-def inspect_scan(path):
+def inspect_scan(path, spine_size_mm=None):
     image = read_image(path)
     scale = min(1.0, 1600 / max(image.shape[:2]))
     preview = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     detected = detect_cover(preview)
+    if spine_size_mm is not None:
+        expected_spine = np.asarray(spine_size_mm) * (COVER_SCAN_DPI / 25.4 * scale)
+        if detected is None or not matches_spine_size(detected[0], expected_spine):
+            detected = detect_cover(preview, expected_spine)
     if detected is None:
         raise ValueError(f"{path}: could not find an upright cover with four detectable edges")
     corners, coverage = detected
@@ -317,9 +356,8 @@ def prepare_cover(scan, config, corrected):
 def write_outputs(selected, config, dst, merge_dst, page_names):
     dst.mkdir(parents=True, exist_ok=True)
     merge_dst.mkdir(parents=True, exist_ok=True)
-    # 010-scan-cover.py scans at 600 DPI independently of the page scanner.
     params = [cv2.IMWRITE_TIFF_COMPRESSION, 8, cv2.IMWRITE_TIFF_RESUNIT, 2,
-              cv2.IMWRITE_TIFF_XDPI, 600, cv2.IMWRITE_TIFF_YDPI, 600]
+              cv2.IMWRITE_TIFF_XDPI, COVER_SCAN_DPI, cv2.IMWRITE_TIFF_YDPI, COVER_SCAN_DPI]
     with (TemporaryDirectory(dir=dst, prefix=".cover-") as work,
           TemporaryDirectory(dir=merge_dst, prefix=".cover-") as merge_work):
         work, merge_work = Path(work), Path(merge_work)
@@ -408,24 +446,31 @@ def main():
             print("nothing to do")
             return
 
+        selections = {
+            name: {path for path in paths if matches_selection(path, parts[path], value)}
+            for name in COVER_NAMES if (value := getattr(args, name)) is not None
+        }
+        spine_size = (getattr(config, "book_depth_mm", None), config.book_height_mm)
+        if not all(value and math.isfinite(value) and value > 0 for value in spine_size):
+            spine_size = None
+
         scans = []
         for path in paths:
+            is_spine = (path in selections.get("spine", ())
+                        or (parts[path] == "spine" and path not in selections.get("front", ())
+                            and path not in selections.get("back", ())))
             try:
-                scans.append(inspect_scan(path))
+                scans.append(inspect_scan(path, spine_size if is_spine else None))
             except ValueError as error:
                 print(f"Skipping {error}", file=sys.stderr)
 
         explicit = {}
-        for name in COVER_NAMES:
-            value = getattr(args, name)
-            if value is not None:
-                matches = [scan for scan in scans if value in (scan.path.name, scan.path.stem)
-                           or (parts[scan.path] is not None
-                               and value == scan.path.stem.partition("-")[0])
-                           or Path(value).resolve() == scan.path.resolve()]
-                if len(matches) != 1:
-                    raise ValueError(f"--{name} must identify exactly one usable scan: {value}")
-                explicit[name] = matches[0]
+        for name, matching_paths in selections.items():
+            matches = [scan for scan in scans if scan.path in matching_paths]
+            if len(matches) != 1:
+                raise ValueError(f"--{name} must identify exactly one usable scan: "
+                                 f"{getattr(args, name)}")
+            explicit[name] = matches[0]
         if len({scan.path for scan in explicit.values()}) != len(explicit):
             raise ValueError("each cover must use a different scan")
 
