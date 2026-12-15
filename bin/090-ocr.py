@@ -5,6 +5,7 @@ import sys
 import time
 import json
 import subprocess
+from tempfile import TemporaryDirectory
 from pathlib import Path
 from multiprocessing import Pool
 
@@ -90,15 +91,18 @@ def run_tesseract(task):
     # To disable multithreading, use OMP_THREAD_LIMIT=1.
     env["OMP_THREAD_LIMIT"] = "1"
 
-    with open(out_hocr, "wb") as f:
-        proc = subprocess.run(
-            cmd,
-            env=env,
-            stdout=f,
-            stderr=subprocess.PIPE,
-            text=True,
-            check=True,
-        )
+    with TemporaryDirectory(dir=out_hocr.parent) as tmp_dir:
+        tmp_hocr = Path(tmp_dir) / "output.tmp"
+        with tmp_hocr.open("wb") as f:
+            proc = subprocess.run(
+                cmd,
+                env=env,
+                stdout=f,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=True,
+            )
+        tmp_hocr.replace(out_hocr)
 
     result = ""
 
