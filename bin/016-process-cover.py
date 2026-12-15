@@ -403,6 +403,11 @@ def main():
                         help="cover TIFF directory (default: %(default)s)")
     parser.add_argument("--merge-dst", type=Path, default=Path("055-merge-scans"),
                         help="numbered cover page directory (default: %(default)s)")
+    parser.add_argument(
+        "--force", # args.force
+        action="store_true",
+        help="replace existing output files",
+    )
     for name in COVER_NAMES:
         parser.add_argument(f"--{name}", metavar="SCAN",
                             help=f"select the {name} scan by path, filename or timestamp")
@@ -442,7 +447,7 @@ def main():
         outputs = [args.dst / f"{name}.tiff" for name in (*COVER_NAMES, "backspine", *flaps)]
         outputs.extend(args.merge_dst / filename for filename in page_names.values())
         newest_scan = max(path.stat().st_mtime_ns for path in paths)
-        if all(path.is_file() and path.stat().st_mtime_ns >= newest_scan for path in outputs):
+        if not args.force and all(path.is_file() and path.stat().st_mtime_ns >= newest_scan for path in outputs):
             print("nothing to do")
             return
 
