@@ -75,3 +75,69 @@ Fixed `bin/090-ocr.py` to write HOCR output atomically.
 Verified success, failure, and forced termination using a mock Tesseract executable.
 
 Existing incomplete `.hocr` files still need to be removed before rerunning OCR.
+
+> > Existing incomplete `.hocr` files still need to be removed before rerunning OCR.
+>
+> Response annotation
+>
+> > Existing incomplete .hocr files still need to be removed before rerunning OCR.
+
+I’ll update the skip check so rer
+
+> > Existing incomplete `.hocr` files still need to be removed before rerunning OCR.
+>
+> yes, lets fix that problem too.
+>
+> if the output HOCR file exists, then the script should open that file in "rb" (read binary) mode, read 8 bytes from the file end, and if these 8 bytes are different than `b"</html>\n"` then we assume that this HOCR file is incomplete or broken, we print a short info message, and we remove this HOCR file, and run tesseract to produce this HOCR file
+
+<details><summary>2 previous messages</summary>
+
+> I’ll add the eight-byte check before the script skips an existing file and test files shorter than eight bytes too.
+>
+> <details><summary>Edited a file, ran a command</summary>
+>
+> - Wrote `./bin/090-ocr.py` (+9 -2)
+> - Ran `python3 -B - <<'PY'
+> import os,runpy,tempfile,sys
+> from pathlib import Path
+> from unittest.mock import MagicMock
+> from types import SimpleNamespace
+> for m in ['psutil','requests','epub_fxl_scanner.shared']: sys.modules[m]=MagicMock()
+> run=runpy.run_path('bin/090-ocr.py')['run_tesseract']
+> with tempfile.TemporaryDirectory() as d:
+>  os.chdir(d)
+>  p=Path('tesseract')
+>  p.write_text("""#!/bin/sh
+> test ! -e page.hocr || exit 7
+> echo '<html></html>'
+> """)
+>  p.chmod(0o755)
+>  os.environ['PATH']=d+':'+os.environ['PATH']
+>  out=Path('page.hocr')
+>  task=('page',out,SimpleNamespace(scan_resolution=300,ocr_lang='eng',tessdata_dir=d))
+>  for data in [b'',b'abc',b'</html>',b'<html>\n<body>\n',b'</html>\r\n',b'</html>\n',b'longer</html>\n']:
+>   out.write_bytes(data)
+>   if data.endswith(b'</html>\n'):
+>    assert run(task) is None and out.read_bytes()==data
+>   else:
+>    assert run(task) and out.read_bytes()==b'<html></html>\n'
+>    assert run(task) is None
+>  print('passed')
+> PY
+> git diff --check`
+>
+> </details>
+</details>
+
+:codex-annotation{index="1" id="b9624edd-1198-4ca2-85bb-e7a1bbfaa3e4"}
+
+Updated `bin/090-ocr.py` to automatically detect and regenerate incomplete HOCR files.
+
+- Opens existing files in `rb` mode.
+- Checks whether the last eight bytes equal `b"</html>\n"`.
+- Keeps matching files.
+- Prints a message, removes broken files, and reruns Tesseract.
+
+Files shorter than eight bytes are also treated as incomplete.
+
+Verified all cases using a mock Tesseract executable. Atomic writes remain in place.

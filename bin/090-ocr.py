@@ -66,8 +66,15 @@ def run_tesseract(task):
     out_hocr = Path(out_hocr)
 
     if out_hocr.exists():
-        # return f"{inp.name}: keeping {out_hocr}"
-        return None
+        with out_hocr.open("rb") as f:
+            size = f.seek(0, os.SEEK_END)
+            if size >= 8:
+                f.seek(-8, os.SEEK_END)
+                if f.read(8) == b"</html>\n":
+                    return None
+
+        print(f"Removing incomplete {out_hocr} and rerunning OCR", flush=True)
+        out_hocr.unlink()
 
     cmd = [
         "tesseract",
