@@ -32,6 +32,11 @@ description = """
 # NOTE this can be more than "extent" due to extra empty pages
 num_pages = 0
 
+# the "cover page" of the main part
+# with the book title and author, printed black on white
+# in most books this is page 3
+main_part_cover_page = 3
+
 # paperback, aka: softcover, softback, perfect binding
 # hardcover, aka: hardback, hardbound, casebound, case and jacket
 cover_type = "paperback"
