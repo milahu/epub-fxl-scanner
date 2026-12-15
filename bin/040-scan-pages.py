@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-# TODO use different config.scan_mode values for different pages
+# TODO use config.scan_mode_color only for config.color_pages
 # scan_mode_grayscale = "True Gray"
 # scan_mode_color = "24bit Color[Fast]"
 # scan config.color_pages with scan_mode = config.scan_mode_color
