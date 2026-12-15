@@ -47,11 +47,13 @@ book_metadata_attributes = (
 
 
 def _set_book_metadata_defaults(config):
+    r'''
     original = getattr(config, "original", None) or {}
     for field in ("language", "title", "subtitle", "date", "isbn", "goodreads", "store_url"):
         attr = f"original_{field}"
         if not hasattr(config, attr):
             setattr(config, attr, original.get(field))
+    '''
 
     for attr in book_metadata_attributes:
         if not hasattr(config, attr):
