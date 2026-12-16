@@ -149,6 +149,15 @@ def _expand_config_references(values):
     return {name: resolve(name) for name in values}
 
 
+# Clockwise degrees for odd and even pages, respectively.
+SCAN_ROTATIONS = {
+    "inside": (270, 90),
+    "outside": (90, 270),
+    "top": (0, 0),
+    "bottom": (180, 180),
+}
+
+
 def load_config(config_path=config_path, base_config=None):
     """Load a TOML file and compute the settings used by the scanner."""
     config_path = Path(config_path)
@@ -216,7 +225,7 @@ def load_config(config_path=config_path, base_config=None):
             elif config.do_rotate == False:
                 config.scan_top_edge = "top"
 
-    assert config.scan_top_edge in ("inside", "top", "bottom", "outside"), f"config.scan_top_edge={config.scan_top_edge!r}"
+    assert config.scan_top_edge in SCAN_ROTATIONS, f"config.scan_top_edge={config.scan_top_edge!r}"
 
     if not hasattrs(config, ("page_width_mm", "page_height_mm")):
         if hasattrs(config, ("scan_x", "scan_y")):
@@ -258,30 +267,14 @@ def load_config(config_path=config_path, base_config=None):
     # X is parallel to the scan top edge.
     # Y is the feed direction.
     # Keep these derived values separate from physical page size.
-    if config.scan_top_edge == "inside":
-        # common case: the physical inside edge is fed first into the scanner
+    config.rotate_odd, config.rotate_even = SCAN_ROTATIONS[config.scan_top_edge]
+    config.do_rotate = config.scan_top_edge != "top"
+    if config.scan_top_edge in ("inside", "outside"):
         config.scan_width_mm = config.page_height_mm
         config.scan_height_mm = config.unbinded_page_width_mm
-        config.do_rotate = True
-        config.rotate_odd, config.rotate_even = 270, 90
-    elif config.scan_top_edge == "outside":
-        # rare case: the physical outside edge is fed first into the scanner
-        config.scan_width_mm = config.page_height_mm
-        config.scan_height_mm = config.unbinded_page_width_mm
-        config.do_rotate = True
-        config.rotate_odd, config.rotate_even = 90, 270
-    elif config.scan_top_edge in ("top", "bottom"):
-        # rare case: the physical top or bottom edge is fed first into the scanner
+    else:
         config.scan_width_mm = config.unbinded_page_width_mm
         config.scan_height_mm = config.page_height_mm
-        if config.scan_top_edge == "top":
-            # rare case: the physical top edge is fed first into the scanner
-            config.do_rotate = False
-            config.rotate_odd = config.rotate_even = 0
-        elif config.scan_top_edge == "bottom":
-            # rare case: the physical bottom edge is fed first into the scanner
-            config.do_rotate = True
-            config.rotate_odd = config.rotate_even = 180
 
     # TODO verify: 040-scan-pages.py should try to add scan_margin
     # to the scan left + right + bottom edges

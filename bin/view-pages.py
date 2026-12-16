@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import argparse
+import json
 import os
 import sys
 from collections import OrderedDict
@@ -26,6 +27,7 @@ from PySide6.QtGui import (
     QKeySequence,
     QPainter,
     QPalette,
+    QTransform,
 )
 from PySide6.QtWidgets import (
     QApplication,
@@ -51,12 +53,32 @@ sys.path.insert(0, f"{os.path.dirname(os.path.dirname(__file__))}/src")
 sys.path.insert(0, f"{os.getcwd()}/src")
 
 from epub_fxl_scanner.shared import (
+    SCAN_ROTATIONS,
     load_config,
     get_page_num,
     parse_page_sequence,
 )
 
 config = load_config()
+
+
+def load_scan_rotations(source_dir):
+    for name in ("scan_config.json", "config.json"):
+        path = source_dir / name
+        try:
+            scan_config = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError) as error:
+            print(f"Warning: {path}: {error}", file=sys.stderr)
+            continue
+
+        if isinstance(scan_config, dict):
+            edge = scan_config.get("scan_top_edge")
+            if isinstance(edge, str) and edge in SCAN_ROTATIONS:
+                return SCAN_ROTATIONS[edge]
+
+    return (0, 0)
 
 
 class ImageLoadTask(QRunnable):
@@ -73,7 +95,12 @@ class ImageLoadTask(QRunnable):
         image = reader.read()
 
         if not image.isNull():
-            image = image.copy()
+            odd, even = self.cache.rotations
+            angle = odd if get_page_num(self.path) % 2 else even
+            if angle:
+                image = image.transformed(QTransform().rotate(angle))
+            else:
+                image = image.copy()
 
         cache = self.cache
 
@@ -90,12 +117,14 @@ class ImageCache(QObject):
     def __init__(
         self,
         paths,
+        rotations,
         max_images=60,
         parent=None,
     ):
         super().__init__(parent)
 
         self.paths = list(paths)
+        self.rotations = rotations
         self.max_images = max(
             1,
             int(max_images),
@@ -1013,6 +1042,7 @@ class BookViewer(QMainWindow):
 
         self.cache = ImageCache(
             self.paths,
+            rotations=load_scan_rotations(self.source_dir),
             max_images=self.max_cache_images,
             parent=self,
         )
