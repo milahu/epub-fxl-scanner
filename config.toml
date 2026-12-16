@@ -62,6 +62,12 @@ cover_type = "paperback"
 # if false, the inside cover pages are empty
 cover_has_inside = false
 
+# cover flaps have less width than book_width_mm
+# cover_inside_width_mm = 0
+# front and back flap can have different widths
+# cover_inside_width_front_mm = 0
+# cover_inside_width_back_mm = 0
+
 # cover_inside_back_page = { expr = "{num_pages} + 1" }
 # cover_outside_backspine_page = { expr = "{num_pages} + 2" }
 # cover_outside_front_page = { expr = "{num_pages} + 3" }
