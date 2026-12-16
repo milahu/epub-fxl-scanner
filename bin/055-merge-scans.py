@@ -1023,14 +1023,16 @@ def main():
 
     metadata = {}
     for directory in sorted(directories):
-        path = directory / "config.json"
+        path = directory / "scan_config.json"
+        if not path.exists():
+            path = directory / "config.json"
         if path.exists():
             metadata[directory] = json.loads(path.read_text(encoding="utf-8"))
             if not isinstance(metadata[directory], dict):
                 parser.error(f"expected an object in {path}")
         else:
             if args.debug:
-                tqdm.write(f"{directory}: config.json missing, using the book's orientation and DPI")
+                tqdm.write(f"{directory}: scan_config.json and config.json missing, using the book's orientation and DPI")
             metadata[directory] = {}
     args.dst.mkdir(parents=True, exist_ok=True)
     num_workers = psutil.cpu_count(logical=False) or 1

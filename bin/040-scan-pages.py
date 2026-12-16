@@ -180,7 +180,9 @@ def main():
         batch = find_last_scan()
         if batch is None:
             parser.error("no previous scan found")
-        metadata_path = batch / "config.json"
+        metadata_path = batch / "scan_config.json"
+        if not metadata_path.exists():
+            metadata_path = batch / "config.json"
         try:
             metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as error:
@@ -203,7 +205,7 @@ def main():
         timestamp = datetime.now().astimezone().strftime(SCAN_TIMESTAMP_FORMAT)
         batch = Path(f"{Path(__file__).stem}.{timestamp}")
         batch.mkdir()
-        metadata_path = batch / "config.json"
+    metadata_path = batch / "scan_config.json"
     page_num_fmt = f"%0{config.page_num_width}d"
     batch_pattern = str(batch / (page_num_fmt + "." + config.scan_format))
 
