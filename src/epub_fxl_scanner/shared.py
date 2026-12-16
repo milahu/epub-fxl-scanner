@@ -158,8 +158,24 @@ SCAN_ROTATIONS = {
 }
 
 
-def load_config(config_path=config_path, base_config=None):
-    """Load a TOML file and compute the settings used by the scanner."""
+def load_config(config_path=config_path, base_config=None, **kwargs):
+
+    def apply_overrides(values):
+        """
+        Override top-level scalar settings before computing scanner settings.
+
+        None leaves the configured value unchanged.
+        """
+        for key, value in kwargs.items():
+            if value is None:
+                continue
+            current = values.get(key)
+            if isinstance(current, dict) and current.keys() == {"expr"}:
+                current = None
+            if isinstance(current, (list, dict)) or not isinstance(value, (str, int, float)):
+                raise TypeError(f"Only scalar config settings can be overridden: {key}")
+            values[key] = value
+
     config_path = Path(config_path)
     if debug_load_config:
         print(f"loading config: {config_path}")
@@ -178,9 +194,11 @@ def load_config(config_path=config_path, base_config=None):
                 for name, value in runpy.run_path(str(old_config_path_050_py)).items()
                 if not name.startswith("_") and not isinstance(value, ModuleType)
             }
+            apply_overrides(values)
         elif old_config_path_050_txt.exists() or config is not None:
             if old_config_path_050_txt.exists():
                 config = load_bash_config(old_config_path_050_txt, base_config=config)
+            apply_overrides(vars(config))
             _set_book_metadata_defaults(config)
             return config
         else:
@@ -190,6 +208,7 @@ def load_config(config_path=config_path, base_config=None):
             values = tomllib.load(file)
         if base_config is not None:
             values = vars(base_config) | values
+        apply_overrides(values)
         values = _expand_config_references(values)
 
     config = base_config if base_config is not None else SimpleNamespace()

@@ -27,7 +27,7 @@ sys.path.insert(0, f"{os.path.dirname(os.path.dirname(__file__))}/src")
 # prefer to import files from workdir
 sys.path.insert(0, f"{os.getcwd()}/src")
 
-from epub_fxl_scanner.shared import get_image_viewer_argstr, load_config
+from epub_fxl_scanner.shared import SCAN_ROTATIONS, get_image_viewer_argstr, load_config
 
 
 SCAN_CONFIG_KEYS = (
@@ -159,6 +159,12 @@ def main():
         action="store_true",
         help="resume the latest incomplete scan at the next page",
     )
+    parser.add_argument(
+        "--scan-top-edge",
+        metavar="EDGE",
+        choices=SCAN_ROTATIONS,
+        help="physical edge fed into the scanner first (%(choices)s)",
+    )
     args = parser.parse_args()
 
     assert args.scanner_name.strip(), "error: empty scanner name"
@@ -166,7 +172,7 @@ def main():
     if not args.continue_scan and args.first_page is None:
         parser.error("first_page is required for a new scan")
 
-    config = load_config()
+    config = load_config(scan_top_edge=args.scan_top_edge)
     scan_config = {
         key: getattr(config, key)
         for key in SCAN_CONFIG_KEYS
