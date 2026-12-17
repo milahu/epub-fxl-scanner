@@ -207,7 +207,6 @@ def main():
         if args.first_page is not None and args.first_page != first_page:
             parser.error(f"--continue must start at page {first_page}")
     else:
-        first_page = 1
         timestamp = datetime.now().astimezone().strftime(SCAN_TIMESTAMP_FORMAT)
         batch = Path(f"{Path(__file__).stem}.{timestamp}")
         batch.mkdir()
