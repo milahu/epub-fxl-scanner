@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import argparse
 import shutil
 import os
 import sys
@@ -18,10 +19,7 @@ from epub_fxl_scanner.shared import (
 )
 
 
-src = Path("040-scan-pages")
-
-
-def shift_page_number(page_num, page_delta, config):
+def shift_page_number(src, page_num, page_delta, config):
     page0a = filename_of_page(page_num, config)
 
     new_page_num = page_num + page_delta
@@ -42,13 +40,15 @@ def shift_page_number(page_num, page_delta, config):
 
 
 def main():
-    if len(sys.argv) < 2:
-        print("usage:")
-        print(f"  {sys.argv[0]} -5")
-        print(f"  {sys.argv[0]} +5")
-        sys.exit(1)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("page_delta", type=int)
+    parser.add_argument("source", type=Path)
+    args = parser.parse_args()
 
-    page_delta = int(sys.argv[1])
+    page_delta = args.page_delta
+    src = args.source
+    if not src.is_dir():
+        parser.error(f"not a directory: {src}")
 
     print(f"page_delta: {page_delta!r}")
 
@@ -68,7 +68,7 @@ def main():
         start, end, step = max_page_num, 0, -1
 
     for page_num in range(start, end, step):
-        shift_page_number(page_num, page_delta, config)
+        shift_page_number(src, page_num, page_delta, config)
 
 
 if __name__ == "__main__":
