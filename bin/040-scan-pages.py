@@ -173,6 +173,22 @@ def main():
         parser.error("first_page is required for a new scan")
 
     config = load_config(scan_top_edge=args.scan_top_edge)
+    for key in (
+        "page_width_mm",
+        "page_height_mm",
+        "unbinded_page_width_mm",
+        "scan_resolution",
+        "margined_scan_width_mm",
+        "margined_scan_height_mm",
+    ):
+        value = getattr(config, key)
+        if value <= 0:
+            parser.error(f"config.{key} must be positive (got {value})")
+    if config.num_pages < 0:
+        parser.error(f"config.num_pages cannot be negative (got {config.num_pages})")
+    if args.continue_scan and config.num_pages == 0:
+        parser.error("--continue requires a positive config.num_pages")
+
     scan_config = {
         key: getattr(config, key)
         for key in SCAN_CONFIG_KEYS
@@ -182,7 +198,6 @@ def main():
     first_page = args.first_page
     existing_scans = set()
     if args.continue_scan:
-        assert config.num_pages != 0
         batch = find_last_scan()
         if batch is None:
             parser.error("no previous scan found")
