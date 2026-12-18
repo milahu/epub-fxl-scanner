@@ -6,6 +6,7 @@ with pkgs;
 
 mkShell {
   buildInputs = [
+    calibre # calibre-debug for bin/import-book-metadata.py
     sane-backends # scanimage
     gimp
     deskew
