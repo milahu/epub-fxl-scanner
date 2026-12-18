@@ -13,6 +13,7 @@ sys.path.insert(0, f"{os.path.dirname(os.path.dirname(__file__))}/src")
 # prefer to import files from workdir
 sys.path.insert(0, f"{os.getcwd()}/src")
 
+from epub_fxl_scanner.book_name import book_titles
 from epub_fxl_scanner.shared import (
     load_config,
     filename_of_page,
@@ -116,37 +117,9 @@ def metadata_fields(config, key, label=None):
 
 
 def readme_sections(config):
-    title = config.title
     date = str(config.date or "")
-    year = date.split("-", 1)[0]
-    book_name = title or ""
-    title_subtitle = book_name
-    def render_authors(authors):
-        if not authors:
-            return
-        if isinstance(authors, str):
-            return authors
-        assert isinstance(authors, list)
-        def render_author(author):
-            if isinstance(author, str):
-                return author
-            assert isinstance(author, dict)
-            return author["name"]
-        authors = ", ".join(map(render_author, authors))
-        return authors
-    if title:
-        if config.subtitle:
-            if not book_name.endswith((".", ":", "?", "!")):
-                book_name += ":"
-            book_name += " " + config.subtitle
-        title_subtitle = book_name
-        if config.editor:
-            book_name = f"{render_authors(config.editor)} - {book_name}"
-        elif config.author:
-            book_name = f"{render_authors(config.author)} - {book_name}"
-        if year:
-            book_name = f"{book_name} ({year})"
-
+    title = config.title
+    book_name, title_subtitle = book_titles(config)
     description = []
     if title:
         description.append(title_subtitle)

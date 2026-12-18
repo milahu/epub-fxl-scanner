@@ -259,6 +259,8 @@ tessdata_base_url = "https://github.com/tesseract-ocr/tessdata_best/raw/main"
 
 github_repo_owner = ""
 github_repo_name = ""
+# Extra repository topics in addition to epub-fxl-files and the language topic.
+git_repo_tags = []
 # URLs can reference other top-level config values by name.
 canonical_url_base = "https://{github_repo_owner}.github.io/{github_repo_name}/"
 git_repo_mirror_urls = [
