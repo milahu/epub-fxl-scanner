@@ -102,6 +102,121 @@ def evaluate_config_expression(expression, resolve):
         raise ValueError(f"Invalid arithmetic expression {expression!r}: {exc}") from exc
 
 
+def _printed_number(label):
+    if label.isdecimal():
+        return int(label)
+    if not re.fullmatch(r"M{0,3}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})", label):
+        raise ValueError(f"invalid Roman numeral {label!r}")
+    digits = dict(I=1, V=5, X=10, L=50, C=100, D=500, M=1000)
+    total = previous = 0
+    for letter in reversed(label):
+        value = digits[letter]
+        total += -value if value < previous else value
+        previous = value
+    return total
+
+
+def _printed_range(spec):
+    match = re.fullmatch(r"([IVXLCDM]+|[0-9]+)\s*([-+])\s*([IVXLCDM]+|[0-9]+)", spec.strip().upper())
+    if not match:
+        raise ValueError(f"invalid printed page range {spec!r}")
+    start, operator, end = match.groups()
+    roman = start.isalpha()
+    if end.isalpha() and (not roman or operator == "+"):
+        raise ValueError(f"expected a decimal endpoint or offset in {spec!r}")
+    first = _printed_number(start)
+    last = _printed_number(end)
+    if operator == "+":
+        last += first
+    if first < 1 or last < first:
+        raise ValueError(f"invalid printed page range {spec!r}")
+    return roman, first, last - first + 1
+
+
+def _set_book_part_defaults(parts):
+    """Resolve physical and printed ranges and return the total physical length."""
+    physical = arabic = roman = 1
+    extras = set()
+    for index, part in enumerate(parts):
+        key = f"physical_book_parts[{index}]"
+        if not isinstance(part, dict):
+            raise ValueError(f"{key} must be a table")
+        numbered = part.setdefault("numbered", True)
+        size = part.get("num_pages")
+        if size is not None and (type(size) is not int or size <= 0):
+            raise ValueError(f"{key}.num_pages must be a positive integer")
+        if isinstance(numbered, str) and numbered != "roman":
+            try:
+                is_roman, first, length = _printed_range(numbered)
+            except ValueError as exc:
+                raise ValueError(f"{key}.numbered: {exc}") from exc
+            if size is not None and size != length:
+                raise ValueError(f"{key}.num_pages disagrees with {numbered!r}")
+            part["num_pages"] = size = length
+        else:
+            if type(numbered) is not bool and numbered != "roman":
+                raise ValueError(f"{key}.numbered must be a page range, boolean or 'roman'")
+            if size is None:
+                raise ValueError(f"{key} requires num_pages or a printed page range")
+            is_roman = numbered == "roman"
+            first = roman if is_roman else arabic if numbered else None
+
+        part.setdefault("color_pages", False)
+        part["first_physical_page"] = physical
+        part["first_printed_page"] = first
+        physical += size
+        if is_roman or numbered is False:
+            extras.add(index)
+            if is_roman:
+                roman = first + size
+        else:
+            if first != arabic:
+                raise ValueError(f"{key}.numbered must start at Arabic page {arabic}")
+            arabic += size
+
+    _assign_output_pages(parts, extras)
+    return physical - 1
+
+
+def _assign_output_pages(parts, extras):
+    # Attach each move to the last physical occurrence of its target.
+    # Traversing these groups also handles moves whose targets move themselves.
+    targets = {}
+    for index, part in enumerate(parts):
+        if "name" in part:
+            if not isinstance(part["name"], str) or not part["name"].strip():
+                raise ValueError(f"physical_book_parts[{index}].name must be a nonempty string")
+            targets[part["name"]] = index
+
+    after = defaultdict(list)
+    main, automatic, end = [], [], []
+    for index, part in enumerate(parts):
+        target = part.get("moved_after")
+        if target is None:
+            (automatic if index in extras else main).append(index)
+        elif target == "end":
+            end.append(index)
+        elif isinstance(target, str) and target in targets:
+            after[targets[target]].append(index)
+        else:
+            raise ValueError(f"physical_book_parts[{index}].moved_after has unknown target {target!r}")
+
+    pending = list(reversed(main + automatic + end))
+    output = 1
+    visited = 0
+    while pending:
+        index = pending.pop()
+        part = parts[index]
+        if index not in extras and output != part["first_printed_page"]:
+            raise ValueError(f"moved_after would shift Arabic page {part['first_printed_page']} to {output}")
+        part["first_output_page"] = output
+        output += part["num_pages"]
+        visited += 1
+        pending.extend(reversed(after[index]))
+    if visited != len(parts):
+        raise ValueError("Cycle in physical_book_parts moved_after targets")
+
+
 def _expand_config_references(values):
     resolved = {}
     pending = []
@@ -114,7 +229,10 @@ def _expand_config_references(values):
             raise ValueError(f"Circular config reference: {chain}")
         pending.append(name)
         try:
-            resolved[name] = expand(values[name])
+            if name == "num_pages" and values.get("physical_book_parts"):
+                resolved[name] = _set_book_part_defaults(resolve("physical_book_parts"))
+            else:
+                resolved[name] = expand(values[name])
             return resolved[name]
         finally:
             pending.pop()
@@ -210,6 +328,12 @@ def load_config(config_path=config_path, base_config=None, **kwargs):
         if base_config is not None:
             values = vars(base_config) | values
         apply_overrides(values)
+        parts = values.setdefault("physical_book_parts", [])
+        if not isinstance(parts, list):
+            raise ValueError("physical_book_parts must be a list")
+        if parts:
+            # Include num_pages in the keys resolved during reference expansion.
+            values.setdefault("num_pages", 0)
         values = _expand_config_references(values)
 
     config = base_config if base_config is not None else SimpleNamespace()
@@ -217,6 +341,18 @@ def load_config(config_path=config_path, base_config=None, **kwargs):
         if debug_load_config:
             print(f"setting config: {key}={value!r}")
         setattr(config, key, value)
+
+    if not hasattr(config, "physical_book_parts"):
+        config.physical_book_parts = []
+
+    # Select these ebook pages in order to recover the physical book.
+    if config.physical_book_parts:
+        config.physical_page_sequence = ",".join(
+            f"{part['first_output_page']}-{part['first_output_page'] + part['num_pages'] - 1}"
+            for part in config.physical_book_parts
+        )
+    else:
+        config.physical_page_sequence = f"1-{config.num_pages}" if config.num_pages else ""
 
     # allow appending some pages
     # without having to rename all files
@@ -458,6 +594,21 @@ def load_config(config_path=config_path, base_config=None, **kwargs):
         if config.color_pages == "all":
             # fix config.color_pages.append
             config.color_pages = list(range(1, config.num_pages + 1))
+
+    for index, part in enumerate(config.physical_book_parts):
+        spec = part["color_pages"]
+        if spec is False:
+            continue
+        if spec is True:
+            spec = "all"
+        if not isinstance(spec, str):
+            raise ValueError(f"physical_book_parts[{index}].color_pages must be a boolean or page spec")
+        pages = parse_page_sequence(spec, part["num_pages"])
+        if 0 in pages:
+            raise ValueError(f"physical_book_parts[{index}].color_pages starts at page 1")
+        config.color_pages.extend(part["first_output_page"] + page - 1 for page in pages)
+    if config.physical_book_parts:
+        config.color_pages = sorted(set(config.color_pages))
 
     if not hasattr(config, "grayscale_pages"):
         config.grayscale_pages = []

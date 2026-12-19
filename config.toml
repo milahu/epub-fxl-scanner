@@ -38,6 +38,43 @@ description = """
 # NOTE this can be more than "extent" due to extra empty pages
 num_pages = 0
 
+# For complex books, list parts in physical order instead of setting num_pages.
+# Their lengths override num_pages (including the placeholder above).
+# Names are descriptive and may repeat. Printed ranges include both endpoints.
+# Example:
+# physical_book_parts = [
+#   { name = "intro",  numbered = "I-XX", moved_after = "end" },
+#   { name = "main",   numbered = "1-100", color_pages = "5-8,13-14" },
+#   { name = "images", numbered = false, num_pages = 10, color_pages = true, moved_after = "main" },
+#   { name = "main",   numbered = "101-250" },
+# ]
+#
+# "I-XX", "I-20" and "I+19" all mean 20 Roman pages (+ adds an offset).
+#
+# For unnumbered inserts, use numbered = false and set num_pages.
+# If only num_pages is set, Arabic numbering continues automatically.
+#
+# Arabic ranges must start at 1 and continue without gaps,
+# skipping Roman and unnumbered pages.
+# By default, these follow the Arabic pages in physical order.
+#
+# moved_after names the last occurrence of a part.
+# "end" puts a part after all other parts, before the cover pages.
+# Moves to the same target retain physical order.
+# Moves must preserve the Arabic page numbers of the main part.
+# Here, images occupy pages 251-260, and the intro occupies pages 261-280.
+# To reconstruct the physical book, read ebook pages in this order:
+# config.physical_page_sequence = "261-280,1-100,251-260,101-250".
+#
+# color_pages defaults to false.
+# Use true for the whole part, or a page spec counting from 1 within the part.
+# These add to the global color_pages list.
+#
+# Each loaded part has
+# - first_physical_page
+# - first_printed_page: None if unnumbered, 1 for Roman "I"
+# - first_output_page
+
 # the "cover page" of the main part
 # with the book title and author, printed black on white
 # in most books this is page 3
