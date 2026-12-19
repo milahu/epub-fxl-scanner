@@ -20,6 +20,12 @@
 # extent = "123 pages"
 # language = "en"
 # isbn = "" # Use a string to preserve leading zeroes.
+# which pages contain the book's ISBN number
+isbn_pages = [
+    # 4,
+    # { expr = "{cover_outside_backspine_page}" },
+    # { expr = "{jacket_outside_backspine_page}" },
+]
 # asin = ""
 # doi = ""
 # goodreads = 0
