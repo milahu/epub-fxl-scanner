@@ -217,6 +217,19 @@ def _assign_output_pages(parts, extras):
         raise ValueError("Cycle in physical_book_parts moved_after targets")
 
 
+# Resolve page defaults through the same dependency chain as explicit expressions.
+_PAGE_DEFAULTS = {
+    "cover_inside_back_page": ("num_pages", 1),
+    "cover_outside_backspine_page": ("cover_inside_back_page", 1),
+    "cover_outside_front_page": ("cover_inside_back_page", 2),
+    "cover_inside_front_page": ("cover_inside_back_page", 3),
+    "jacket_inside_back_page": ("num_pages", 5),
+    "jacket_outside_backspine_page": ("jacket_inside_back_page", 1),
+    "jacket_outside_front_page": ("jacket_inside_back_page", 2),
+    "jacket_inside_front_page": ("jacket_inside_back_page", 3),
+}
+
+
 def _expand_config_references(values):
     resolved = {}
     pending = []
@@ -334,6 +347,8 @@ def load_config(config_path=config_path, base_config=None, **kwargs):
         if parts:
             # Include num_pages in the keys resolved during reference expansion.
             values.setdefault("num_pages", 0)
+        for name, (source, offset) in _PAGE_DEFAULTS.items():
+            values.setdefault(name, {"expr": f"{{{source}}} + {offset}"})
         values = _expand_config_references(values)
 
     config = base_config if base_config is not None else SimpleNamespace()
@@ -622,33 +637,13 @@ def load_config(config_path=config_path, base_config=None, **kwargs):
     if not hasattr(config, "cover_has_inside"):
         config.cover_has_inside = False
 
-    if not hasattr(config, "cover_inside_back_page"):
-        config.cover_inside_back_page = config.num_pages + 1
-
-    if not hasattr(config, "cover_outside_backspine_page"):
-        config.cover_outside_backspine_page = config.cover_inside_back_page + 1
-
-    if not hasattr(config, "cover_outside_front_page"):
-        config.cover_outside_front_page = config.cover_inside_back_page + 2
-
-    if not hasattr(config, "cover_inside_front_page"):
-        config.cover_inside_front_page = config.cover_inside_back_page + 3
-
     if not hasattr(config, "cover_has_jacket"):
         config.cover_has_jacket = False
 
-    if not hasattr(config, "jacket_inside_back_page"):
-        # we have 4 cover pages, now we add 4 jacket pages
-        config.jacket_inside_back_page = config.num_pages + 4 + 1
-
-    if not hasattr(config, "jacket_outside_backspine_page"):
-        config.jacket_outside_backspine_page = config.jacket_inside_back_page + 1
-
-    if not hasattr(config, "jacket_outside_front_page"):
-        config.jacket_outside_front_page = config.jacket_inside_back_page + 2
-
-    if not hasattr(config, "jacket_inside_front_page"):
-        config.jacket_inside_front_page = config.jacket_inside_back_page + 3
+    # Legacy Python configs skip TOML reference expansion.
+    for name, (source, offset) in _PAGE_DEFAULTS.items():
+        if not hasattr(config, name):
+            setattr(config, name, getattr(config, source) + offset)
 
     config.main_book_cover_page = config.cover_outside_front_page
     if config.cover_has_jacket:
