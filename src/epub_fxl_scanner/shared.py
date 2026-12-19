@@ -230,7 +230,7 @@ _PAGE_DEFAULTS = {
 }
 
 
-def _expand_config_references(values):
+def _expand_config_references(values, *, strict=True):
     resolved = {}
     pending = []
 
@@ -242,7 +242,7 @@ def _expand_config_references(values):
             raise ValueError(f"Circular config reference: {chain}")
         pending.append(name)
         try:
-            if name == "num_pages" and values.get("physical_book_parts"):
+            if strict and name == "num_pages" and values.get("physical_book_parts"):
                 resolved[name] = _set_book_part_defaults(resolve("physical_book_parts"))
             else:
                 resolved[name] = expand(values[name])
@@ -262,6 +262,14 @@ def _expand_config_references(values):
         return str(value)
 
     def expand(value):
+        try:
+            return expand_value(value)
+        except ValueError:
+            if strict:
+                raise
+            return value
+
+    def expand_value(value):
         if isinstance(value, str):
             return _CONFIG_REFERENCE.sub(substitute, value)
         if isinstance(value, list):
@@ -290,7 +298,8 @@ SCAN_ROTATIONS = {
 }
 
 
-def load_config(config_path=config_path, base_config=None, **kwargs):
+def load_config(config_path=config_path, base_config=None, *, strict=True, **kwargs):
+    """With strict=False, keep unresolved values and skip scanner defaults and validation."""
 
     def apply_overrides(values):
         """
@@ -341,6 +350,8 @@ def load_config(config_path=config_path, base_config=None, **kwargs):
         if base_config is not None:
             values = vars(base_config) | values
         apply_overrides(values)
+        if not strict:
+            return SimpleNamespace(**_expand_config_references(values, strict=False))
         parts = values.setdefault("physical_book_parts", [])
         if not isinstance(parts, list):
             raise ValueError("physical_book_parts must be a list")

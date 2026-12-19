@@ -22,6 +22,19 @@ class ConfigReferencesTest(unittest.TestCase):
         with patch.object(tomllib, "load", return_value=values):
             return load_config(path)
 
+    def test_non_strict_preserves_failed_values(self):
+        missing = {"expr": "{no_such_key} + 1"}
+        values = dict(some_key=missing, num_pages=12, physical_book_parts="invalid",
+                      isbn_pages=[{"expr": "{num_pages} + 1"}, missing],
+                      a={"expr": "{b}"}, b={"expr": "{a}"})
+        with patch.object(tomllib, "load", return_value=values):
+            config = load_config(ROOT / "config.toml", strict=False)
+        self.assertEqual(config.some_key, missing)
+        self.assertEqual(config.isbn_pages, [13, missing])
+        self.assertEqual(config.physical_book_parts, "invalid")
+        self.assertEqual(config.a, {"expr": "{b}"})
+        self.assertEqual(config.b, {"expr": "{a}"})
+
     def test_recursive_page_default(self):
         self.assertEqual(self.load().isbn_pages, [662, 674])
 
