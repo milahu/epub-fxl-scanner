@@ -69,7 +69,7 @@ def main():
     '''
 
     # Fetch upstream main.
-    run_git("fetch", upstream_repo_url, "main:remotes/upstream/main")
+    run_git("fetch", "--force", upstream_repo_url, "main:remotes/upstream/main")
 
     # Merge remotes/upstream/main.
     run_git(
