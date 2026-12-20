@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import signal
 import sys
 from collections import OrderedDict
 from pathlib import Path
@@ -2273,6 +2274,9 @@ def main():
     )
 
     args = parser.parse_args()
+
+    # let the user kill the app with Ctrl+C in the terminal
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
 
     app = QApplication(sys.argv)
 
