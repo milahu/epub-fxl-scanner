@@ -245,11 +245,92 @@ def detect_cover(preview, expected_spine=None):
     return corners, coverage
 
 
-def inspect_scan(path, spine_size_mm=None):
+def opposite_edges(image, span, length):
+    # Sample the central region shared by all possible placements of the
+    # cover. Clip gradients so a few bright letters cannot dominate a line.
+    height, width = image.shape[:2]
+    margin = max(0, width - length) + 0.06 * length
+    if margin >= width / 2 or span > height * 1.08:
+        return None
+    x = np.linspace(margin, width - margin, 160).astype(int)
+    columns = image[:, x].astype(np.int16)
+    gradient = np.abs(columns[2:] - columns[:-2]).max(axis=2).clip(0, 18)
+
+    # Search near both margins for long, nearly horizontal edges. Each
+    # side can have its own slope because the book may not lie flat.
+    slopes = np.arange(-40, 41) / 1000
+    limit = height - round(0.92 * span)
+    if limit <= 0:
+        return None
+    positions = np.arange(limit)
+    rows = np.concatenate((positions, height - 1 - positions))
+    scores = []
+    for slope in slopes:
+        y = rows[:, None] + np.rint((x - width / 2) * slope).astype(int)
+        scores.append(gradient[(y - 1).clip(0, height - 3), np.arange(len(x))].mean(axis=1))
+    scores = np.asarray(scores)
+    strength = scores.max(axis=0)
+    # Prefer the measured separation when nearby objects also have strong edges.
+    error = abs(height - 1 - positions[:, None] - positions - span) / span
+    # The scanner backing should be visible just beyond the cover. This
+    # distinguishes a cover edge from the near edge of a ruler beside it.
+    backing = np.median(columns[[0, -1]], axis=(0, 1))
+    outside = np.clip(rows + np.repeat([-12, 12], limit), 0, height - 1)
+    difference = abs(np.median(columns[outside], axis=1) - backing).max(axis=1)
+    first, last = (strength - np.minimum(difference / 10, 8)).reshape(2, limit)
+    tilt = slopes[scores.argmax(axis=0)].reshape(2, limit)
+    divergence = abs(tilt[0, :, None] - tilt[1])
+    quality = first[:, None] + last - 100 * error - 250 * divergence
+    i, j = np.unravel_index(quality.argmax(), quality.shape)
+    if error[i, j] > 0.08 or min(first[i], last[j]) < 8:
+        return None
+    lines = []
+    for index in (i, limit + j):
+        slope = tilt.ravel()[index]
+        # Center broad transitions (such as a rounded binding) between
+        # nearby strong gradients instead of snapping to one extreme.
+        nearby = abs(rows - rows[index]) < span * 0.02
+        weights = np.maximum(strength[nearby] - 10, 0)
+        center = np.average(rows[nearby], weights=weights) if weights.any() else rows[index]
+        lines.append((np.array([-slope, 1]), center - slope * width / 2))
+    return lines
+
+
+def detect_cover_edges(preview, expected):
+    top_bottom = opposite_edges(preview, expected[1], expected[0])
+    left_right = opposite_edges(preview.transpose(1, 0, 2), *expected)
+    if top_bottom is None or left_right is None:
+        return None
+    top, bottom = top_bottom
+    left, right = [(normal[::-1], offset) for normal, offset in left_right]
+    corners = side_lines_to_corners([top, right, bottom, left])
+    if corners is None or not cv2.isContourConvex(corners):
+        return None
+    return corners, 1.0
+
+
+def inspect_scan(path, spine_size_mm=None, cover_size_mm=None, verbose=False):
     image = read_image(path)
     scale = min(1.0, 1600 / max(image.shape[:2]))
     preview = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     detected = detect_cover(preview)
+    if verbose:
+        print(f"{path}: contour corners in preview pixels: "
+              f"{None if detected is None else detected[0].round().astype(int).tolist()}")
+    if cover_size_mm is not None:
+        expected = np.asarray(cover_size_mm) * (COVER_SCAN_DPI / 25.4 * scale)
+        # A small rectangle printed on dark artwork can be the best contour.
+        if detected is not None:
+            corners = detected[0]
+            lengths = np.linalg.norm(np.roll(corners, -1, axis=0) - corners, axis=1)
+        if detected is None or not np.allclose(lengths, np.tile(expected, 2), rtol=0.08):
+            if verbose:
+                print(f"{path}: searching for edges near {cover_size_mm} mm")
+            edges = detect_cover_edges(preview, expected)
+            if edges is not None:
+                detected = edges
+            elif verbose:
+                print(f"{path}: no matching edge pairs, keeping contour result")
     if spine_size_mm is not None:
         expected_spine = np.asarray(spine_size_mm) * (COVER_SCAN_DPI / 25.4 * scale)
         if detected is None or not matches_spine_size(detected[0], expected_spine):
@@ -268,6 +349,9 @@ def inspect_scan(path, spine_size_mm=None):
     right, bottom = size[0] + inset - 0.5, size[1] + inset - 0.5
     target = np.float32([[left, top], [right, top], [right, bottom], [left, bottom]])
     source = (corners + 0.5) / scale - 0.5
+    if verbose:
+        print(f"{path}: source corners (TL, TR, BR, BL) {source.round().astype(int).tolist()}, "
+              f"crop {size[0]}x{size[1]} px", flush=True)
     matrix = cv2.getPerspectiveTransform(source.astype(np.float32), target)
 
     thumbnail_size = (192, 256)
@@ -408,6 +492,8 @@ def main():
         action="store_true",
         help="replace existing output files",
     )
+    parser.add_argument("--verbose", action="store_true",
+                        help="print detection details and crop coordinates to stdout")
     for name in COVER_NAMES:
         parser.add_argument(f"--{name}", metavar="SCAN",
                             help=f"select the {name} scan by path, filename or timestamp")
@@ -459,13 +545,20 @@ def main():
         if not all(value and math.isfinite(value) and value > 0 for value in spine_size):
             spine_size = None
 
+        cover_size = (getattr(config, "book_width_mm", None), config.book_height_mm)
+        if not all(value and math.isfinite(value) and value > 0 for value in cover_size):
+            cover_size = None
         scans = []
         for path in paths:
             is_spine = (path in selections.get("spine", ())
                         or (parts[path] == "spine" and path not in selections.get("front", ())
                             and path not in selections.get("back", ())))
             try:
-                scans.append(inspect_scan(path, spine_size if is_spine else None))
+                is_cover = parts[path] in ("front", "back") or any(
+                    path in selections.get(name, ()) for name in ("front", "back"))
+                scans.append(inspect_scan(path, spine_size if is_spine else None,
+                                          cover_size if is_cover and not is_spine else None,
+                                          args.verbose))
             except ValueError as error:
                 print(f"Skipping {error}", file=sys.stderr)
 
