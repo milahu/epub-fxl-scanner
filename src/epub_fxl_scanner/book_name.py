@@ -7,9 +7,8 @@ def book_titles(config):
     def render_authors(authors):
         if not authors:
             return
-        if isinstance(authors, str):
-            return authors
-        assert isinstance(authors, list)
+        if not isinstance(authors, list):
+            authors = [authors]
         def render_author(author):
             if isinstance(author, str):
                 return author

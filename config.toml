@@ -2,6 +2,7 @@
 # title = ""
 # subtitle = ""
 # author = ""
+# author = { name = "C.G. Jung", aka = ["Carl Jung", "Carl Gustav Jung", "Carl G. Jung"], url = "https://jung.org/" }
 # author = [
 #     { name = "Author 1", url = "https://a1.org/" },
 #     { name = "Author 2", url = "https://a2.org/" },
