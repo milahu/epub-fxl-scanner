@@ -131,16 +131,19 @@ for option, name in (
 if config.color_pages:
     args.extend(["--color-image-pages", ",".join(map(str, config.color_pages))])
 
+# extra CLI arguments
+args.extend(sys.argv[1:])
 
-print(">", shlex.join(args + sys.argv[1:]) + f" {src}/*.hocr")
+# end of optional CLI arguments
+args.append("--")
 
+# glob pattern of hocr files
+args.append(f"{src}/*.hocr")
 
-hocr_files = list(src.glob("*.hocr"))
-
-hocr_files.sort()
+print(">", shlex.join(args))
 
 subprocess.run(
-    args + sys.argv[1:] + hocr_files,
+    args,
     check=True,
 )
 
