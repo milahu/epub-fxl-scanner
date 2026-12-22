@@ -175,6 +175,9 @@ class ImageCache(QObject):
                 return
 
             if index in self.images:
+                # Refresh the image's position in the LRU cache
+                # when a preload request finds it already cached.
+                self.images.move_to_end(index)
                 return
 
             if index in self.loading:
@@ -1558,31 +1561,34 @@ class BookViewer(QMainWindow):
         count = len(self.spreads)
         center = self.current_spread
 
+        # Keep the current spread and its nearest neighbors in the cache.
+        remaining = self.cache.max_images - sum(
+            page is not None for page in self.spreads[center]
+        )
+        seen = {center}
+
         for distance in range(
             1,
-            self.preload_spreads + 1,
+            min(self.preload_spreads, count // 2) + 1,
         ):
             for index in (
-                center - distance,
-                center + distance,
+                (center - distance) % count,
+                (center + distance) % count,
             ):
-                if (
-                    0 <= index < count
-                ):
-                    (
-                        left_index,
-                        right_index,
-                    ) = self.spreads[index]
+                if index in seen:
+                    continue
+                seen.add(index)
 
-                    if left_index is not None:
-                        self.cache.request(
-                            left_index
-                        )
+                pages = [
+                    page for page in self.spreads[index]
+                    if page is not None
+                ]
+                if len(pages) > remaining:
+                    return
 
-                    if right_index is not None:
-                        self.cache.request(
-                            right_index
-                        )
+                for page in pages:
+                    self.cache.request(page)
+                remaining -= len(pages)
 
     def _stop_playback(self):
         self.playing = False
