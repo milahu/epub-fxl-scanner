@@ -4,8 +4,6 @@ import argparse
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
-import tomllib
-from types import SimpleNamespace
 
 from PIL import Image, ImageOps
 from reportlab.lib.pagesizes import A4
@@ -43,15 +41,28 @@ def draw_scan(pdf, path):
         )
 
 
-def write_pdf(output):
+def image_source(config, src, image_format):
+    directory = Path(getattr(config, "epub_images_directory_path", "OEBPS/images"))
+    if src is not None or directory.exists():
+        return src or directory, image_format or getattr(config, "epub_image_format", "avif")
+
+    image_format = image_format or "tiff"
+    for candidate in [Path("055-merge-scans"), *sorted(Path.cwd().glob("040-scan-pages.*"))]:
+        if any(path.is_file() for path in candidate.glob(f"*.{image_format}")):
+            return candidate, image_format
+    raise ValueError(f"{directory} missing and no .{image_format} images in 055-merge-scans or 040-scan-pages.*")
+
+
+def write_pdf(output, src=None, image_format=None):
     if output.exists():
         raise FileExistsError(f"output exists: {output}")
 
     config = load_config()
 
-    image_directory = Path(getattr(config, "epub_images_directory_path", "OEBPS/images"))
-    image_format = getattr(config, "epub_image_format", "avif")
-    color_pages = set(config.color_pages)
+    image_directory, image_format = image_source(config, src, image_format)
+    print(f"image_directory: {image_directory}")
+    print(f"image_format: {image_format}")
+
     scans = {}
     for path in sorted(image_directory.glob(f"*.{image_format}")):
         try:
@@ -60,15 +71,7 @@ def write_pdf(output):
             raise ValueError(f"image filename must begin with a page number: {path}") from error
         if page < 1:
             raise ValueError(f"image page number must be positive: {path}")
-        # try to select the correct one from multiple images
-        # try to select at least the correct colorspace (color or grayscale)
-        # NOTE these filename markers are produced by hocr-to-epub-fxl
-        preferred_depth = ".d24." if page in color_pages else ".d8."
-        previous = scans.get(page)
-        if previous is not None and preferred_depth in previous.name and preferred_depth not in path.name:
-            continue
-        # Keep the last sorted path when both scans have the same priority.
-        scans[page] = path
+        scans.setdefault(page, path)
 
     if not scans:
         raise ValueError(f"no .{image_format} images found in {image_directory}")
@@ -100,10 +103,12 @@ def write_pdf(output):
 
 def main():
     parser = argparse.ArgumentParser(description="Build an A4 PDF from numbered EPUB scans.")
-    parser.parse_args()
+    parser.add_argument("--src", type=Path, metavar="DIR", help="Read images from DIR without fallback.")
+    parser.add_argument("--image-format", metavar="FORMAT", help="Image filename extension, e.g. tiff.")
+    args = parser.parse_args()
     output = Path("080-img2pdf.pdf")
     try:
-        write_pdf(output)
+        write_pdf(output, args.src, args.image_format)
     except (OSError, ValueError, AttributeError) as error:
         parser.exit(1, f"error: {error}\n")
 
