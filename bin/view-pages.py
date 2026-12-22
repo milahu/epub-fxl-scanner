@@ -989,6 +989,7 @@ class BookViewer(QMainWindow):
         )
 
         self.page_spec = page_spec
+        self._dark_mode_override = None
 
         self.setWindowTitle(
             self.source_dir.name
@@ -1155,7 +1156,21 @@ class BookViewer(QMainWindow):
             self._start_fullscreen,
         )
 
+    def toggle_dark_mode(self):
+        self._dark_mode_override = not self.is_dark_mode()
+        hints = QApplication.styleHints()
+        if hasattr(hints, "setColorScheme"):
+            hints.setColorScheme(
+                Qt.ColorScheme.Dark
+                if self._dark_mode_override
+                else Qt.ColorScheme.Light
+            )
+        self.canvas.update()
+
     def is_dark_mode(self):
+        if self._dark_mode_override is not None:
+            return self._dark_mode_override
+
         try:
             scheme = (
                 QApplication
@@ -1359,6 +1374,14 @@ class BookViewer(QMainWindow):
         view_menu.addAction(
             fullscreen_action
         )
+
+        theme_action = QAction("Toggle &light/dark mode", self)
+        theme_action.setShortcut(QKeySequence("L"))
+        theme_action.setAutoRepeat(False)
+        theme_action.triggered.connect(self.toggle_dark_mode)
+        view_menu.addAction(theme_action)
+        # Keep the shortcut active when fullscreen hides the menu bar.
+        self.addAction(theme_action)
 
         fit_action = QAction(
             "&Fit pages",
