@@ -21,9 +21,7 @@ sys.path.insert(0, f"{os.getcwd()}/src")
 
 from epub_fxl_scanner.shared import (
     load_config,
-    get_page_num,
     latest_dst_exists,
-    remove_done_files,
 )
 
 
@@ -57,6 +55,20 @@ def load_kv_file(path):
     return cfg
 
 
+def needs_ocr(inp, out_hocr):
+    if latest_dst_exists(inp, out_hocr):
+        with out_hocr.open("rb") as f:
+            size = f.seek(0, os.SEEK_END)
+            if size >= 8:
+                f.seek(-8, os.SEEK_END)
+                if f.read(8) == b"</html>\n":
+                    return False
+
+        print(f"Removing incomplete {out_hocr} and rerunning OCR", flush=True)
+    out_hocr.unlink(missing_ok=True)
+    return True
+
+
 # ----------------------------
 # worker function
 # ----------------------------
@@ -65,17 +77,6 @@ def run_tesseract(task):
 
     inp = Path(inp)
     out_hocr = Path(out_hocr)
-
-    if out_hocr.exists():
-        with out_hocr.open("rb") as f:
-            size = f.seek(0, os.SEEK_END)
-            if size >= 8:
-                f.seek(-8, os.SEEK_END)
-                if f.read(8) == b"</html>\n":
-                    return None
-
-        print(f"Removing incomplete {out_hocr} and rerunning OCR", flush=True)
-        out_hocr.unlink()
 
     cmd = [
         "tesseract",
@@ -210,8 +211,13 @@ def main():
 
     config = load_config()
 
-    script_dir = Path(__file__).resolve().parent
-    # os.chdir(script_dir)
+    inputs = [
+        inp for inp in sorted(Path(src).glob(f"*.{config.scan_format}"))
+        if ".debug." not in inp.name and needs_ocr(inp, dst / (inp.stem + ".hocr"))
+    ]
+    if not inputs:
+        print("nothing to do")
+        return
 
     dst.mkdir(exist_ok=True)
 
@@ -238,15 +244,9 @@ def main():
 
     print(f"num_workers: {num_workers}")
 
-    src_dir = Path("..") / src
-    inputs = sorted(src_dir.glob(f"*.{config.scan_format}"))
-
-    # ignore debug files
-    inputs = filter(lambda path: (not ".debug." in path.name), inputs)
-
     tasks = [
         (
-            str(inp),
+            str(Path("..") / inp),
             dst / (inp.stem + ".hocr"),
             config,
         )
