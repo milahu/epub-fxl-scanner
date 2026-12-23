@@ -11,6 +11,7 @@ from multiprocessing import Pool
 
 import psutil
 import requests
+from tqdm import tqdm
 
 # also import files from parent dir
 sys.path.insert(0, f"{os.path.dirname(os.path.dirname(__file__))}/src")
@@ -252,10 +253,20 @@ def main():
     t1 = time.time()
     num_pages = 0
 
-    with Pool(processes=num_workers) as pool:
+    tqdm_kwargs = dict(
+        total=len(tasks),
+        ncols=80,
+        unit="page",
+    )
+
+    with (
+        Pool(processes=num_workers) as pool,
+        tqdm(**tqdm_kwargs) as pbar,
+    ):
         for result in pool.imap_unordered(run_tesseract, tasks):
             if result:
-                print(result)
+                tqdm.write(result)
+            pbar.update(1)
             num_pages += 1
 
     t2 = time.time()
