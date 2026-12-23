@@ -3,8 +3,10 @@
 import json
 import re
 import sys
+import time
 from pathlib import Path
 from queue import Queue
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
 from calibre.ebooks.metadata import check_digit_for_isbn10, check_isbn, normalize_isbn
@@ -142,7 +144,21 @@ def read_book(source, domain):
     if not source.startswith(("https://", "http://")) and Path(source).is_file():
         return parse_book(Path(source).read_bytes(), "")
     url = product_url(source, domain)
-    return parse_book(Browser().open(url, timeout=30).read(), url)
+    browser = Browser()
+    retries = 3
+    for attempt in range(retries + 1):
+        try:
+            raw = browser.open(url, timeout=30).read()
+            break
+        except HTTPError as error:
+            if attempt == retries or error.code not in (408, 429, 500, 502, 503, 504):
+                raise
+            error.close()
+            delay = 2 ** attempt
+            print(f"Amazon returned HTTP {error.code}, retrying in {delay}s "
+                  f"({attempt + 1}/{retries})", file=sys.stderr)
+            time.sleep(delay)
+    return parse_book(raw, url)
 
 
 if __name__ == "__main__":
