@@ -437,7 +437,20 @@ def prepare_cover(scan, config, corrected):
     return image
 
 
-def write_outputs(selected, config, dst, merge_dst, page_names):
+def write_outputs(selected, config, dst, merge_dst, page_names, force=False):
+    mtimes = {name: scan.path.stat().st_mtime_ns for name, scan in selected.items()}
+    mtimes["backspine"] = max(mtimes["back"], mtimes["spine"])
+
+    def needs_update(name, output):
+        return force or not output.is_file() or output.stat().st_mtime_ns < mtimes[name]
+
+    covers = {name for name in mtimes if needs_update(name, dst / f"{name}.tiff")}
+    pages = {name for name, filename in page_names.items()
+             if needs_update(name, merge_dst / filename)}
+    if not covers and not pages:
+        print("nothing to do")
+        return
+
     dst.mkdir(parents=True, exist_ok=True)
     merge_dst.mkdir(parents=True, exist_ok=True)
     params = [cv2.IMWRITE_TIFF_COMPRESSION, 8, cv2.IMWRITE_TIFF_RESUNIT, 2,
@@ -445,31 +458,40 @@ def write_outputs(selected, config, dst, merge_dst, page_names):
     with (TemporaryDirectory(dir=dst, prefix=".cover-") as work,
           TemporaryDirectory(dir=merge_dst, prefix=".cover-") as merge_work):
         work, merge_work = Path(work), Path(merge_work)
-        images = {}
-        for name in (*COVER_NAMES, *FLAP_NAMES):
-            if name not in selected:
-                continue
-            scan = selected[name]
-            print(f"{name}: using {scan.path}", flush=True)
-            images[name] = prepare_cover(scan, config, work / "calibrated.tiff")
-
-        back, spine = images["back"], images["spine"]
-        if spine.shape[0] != back.shape[0]:
-            spine = cv2.resize(spine, (spine.shape[1], back.shape[0]),
-                               interpolation=cv2.INTER_LINEAR)
-        images["backspine"] = np.concatenate((back, spine), axis=1)
         outputs = []
-        for name, image in images.items():
-            temp = work / f"{name}.tiff"
-            if not cv2.imwrite(str(temp), image, params):
-                raise OSError(f"could not write {dst / temp.name}")
-            outputs.append((temp, dst / temp.name))
-            if name in page_names:
+        staged = {}
+        for name in (*COVER_NAMES, *FLAP_NAMES, "backspine"):
+            if name not in covers and name not in pages:
+                continue
+            target = dst / f"{name}.tiff"
+            source = target
+            image = None
+            if name in covers:
+                if name == "backspine":
+                    back = read_image(staged.get("back", dst / "back.tiff"))
+                    spine = read_image(staged.get("spine", dst / "spine.tiff"))
+                    if spine.shape[0] != back.shape[0]:
+                        spine = cv2.resize(spine, (spine.shape[1], back.shape[0]),
+                                           interpolation=cv2.INTER_LINEAR)
+                    image = np.concatenate((back, spine), axis=1)
+                else:
+                    scan = selected[name]
+                    print(f"{name}: using {scan.path}", flush=True)
+                    image = prepare_cover(scan, config, work / "calibrated.tiff")
+                source = work / target.name
+                if not cv2.imwrite(str(source), image, params):
+                    raise OSError(f"could not write {target}")
+                staged[name] = source
+                outputs.append((source, target))
+            if name in pages:
                 page_temp = merge_work / page_names[name]
                 if page_temp.suffix.lower() in (".tif", ".tiff"):
-                    shutil.copyfile(temp, page_temp)
-                elif not cv2.imwrite(str(page_temp), image, config.cv2_imwrite_params):
-                    raise OSError(f"could not write {merge_dst / page_temp.name}")
+                    shutil.copyfile(source, page_temp)
+                else:
+                    if image is None:
+                        image = read_image(source)
+                    if not cv2.imwrite(str(page_temp), image, config.cv2_imwrite_params):
+                        raise OSError(f"could not write {merge_dst / page_temp.name}")
                 outputs.append((page_temp, merge_dst / page_temp.name))
 
         for temp, output in outputs:
@@ -591,7 +613,7 @@ def main():
                 selected[name] = labeled[name]
             elif name in flaps:
                 raise ValueError(f"no usable scan for the {name}")
-        write_outputs(selected, config, args.dst, args.merge_dst, page_names)
+        write_outputs(selected, config, args.dst, args.merge_dst, page_names, args.force)
     except (ValueError, OSError, subprocess.CalledProcessError, cv2.error) as error:
         parser.exit(1, f"error: {error}\n")
 

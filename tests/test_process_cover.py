@@ -1,6 +1,10 @@
+import os
 import runpy
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -34,3 +38,35 @@ class ProcessCoverTest(unittest.TestCase):
                 source = cv2.perspectiveTransform(crop[None], np.linalg.inv(scan.matrix))
                 # Allow for the inset applied to exclude the scanner backing.
                 np.testing.assert_allclose(source[0], corners, atol=25)
+
+    def test_incremental_outputs(self):
+        write = cover["write_outputs"]
+        image = np.zeros((10, 8, 3), np.uint8)
+        with TemporaryDirectory() as directory, patch.dict(
+                write.__globals__, prepare_cover=lambda *args: image):
+            root = Path(directory)
+            dst, merge = root / "covers", root / "pages"
+            selected = {}
+            for name in (*cover["COVER_NAMES"], "front-flap"):
+                path = root / f"{name}.png"
+                path.touch()
+                os.utime(path, (10, 10))
+                selected[name] = SimpleNamespace(path=path)
+            pages = {"front": "1.tiff", "backspine": "2.png"}
+            args = selected, SimpleNamespace(cv2_imwrite_params=[]), dst, merge, pages
+            write(*args)
+            outputs = set(dst.iterdir()) | set(merge.iterdir())
+            self.assertEqual(len(outputs), 7)
+            for path in outputs:
+                os.utime(path, (10, 10))
+            os.utime(selected["spine"].path, (20, 20))
+            write(*args)
+            self.assertEqual({p for p in outputs if p.stat().st_mtime > 10},
+                             {dst / "spine.tiff", dst / "backspine.tiff", merge / "2.png"})
+            front_page = merge / "1.tiff"
+            front_page.unlink()
+            write(*args)
+            self.assertEqual(front_page.read_bytes(), (dst / "front.tiff").read_bytes())
+            self.assertEqual((dst / "front.tiff").stat().st_mtime, 10)
+            write(*args, force=True)
+            self.assertTrue(all(p.stat().st_mtime > 20 for p in outputs))
