@@ -847,11 +847,26 @@ def content_angle(gray, config, page):
     stride = max(1, len(xx) // 70000)
     yy, xx = yy[::stride], xx[::stride] - inner.shape[1] / 2
 
+    # Index columns can have different baselines. Look for a gutter near
+    # the middle of the ink span so unrelated rows cannot reinforce a tilt.
+    left, right = np.percentile(xx, [1, 99])
+    radius = max(1, round((right - left) * .025))
+    centers = np.arange(round(left + .35 * (right - left)),
+                        round(left + .65 * (right - left)))
+    offsets = 0
+    if len(centers):
+        counts = np.searchsorted(np.sort(xx), [centers - radius, centers + radius])
+        density = counts[1] - counts[0]
+        gutter = centers[density.argmin()]
+        if density.min() < .005 * len(xx):
+            # Keep both row profiles in disjoint ranges of one histogram.
+            offsets = (xx > gutter) * (h + 2 * w)
+
     # Text rows form peaks in the horizontal projection at the right angle.
     # Measure the profile contrast after light smoothing to reduce binning noise.
     def contrast(angle):
         projection = yy - np.tan(np.radians(angle)) * xx
-        profile = np.bincount(np.rint(projection + w).astype(int))
+        profile = np.bincount(np.rint(projection + w).astype(int) + offsets)
         smoothed = np.convolve(profile, [.25, .5, .25], mode="same")
         return float(smoothed @ smoothed)
 
