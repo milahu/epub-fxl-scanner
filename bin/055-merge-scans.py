@@ -3,10 +3,12 @@
 
 import argparse
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from contextlib import contextmanager
 from dataclasses import dataclass
 import json
 from multiprocessing import get_context
 import os
+import signal
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -990,6 +992,8 @@ def render_preview(scans, mappings, choices, offsets, primary):
 
 
 def init_worker(metadata):
+    # The parent handles terminal interrupts for the whole pool.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
     cv2.setNumThreads(1)
     global worker_metadata, worker_config
     worker_metadata = metadata
@@ -998,6 +1002,24 @@ def init_worker(metadata):
 
 def process_page_task(page, candidates, output, debug):
     return process_page(page, candidates, worker_metadata, worker_config, output, debug)
+
+
+@contextmanager
+def page_executor(**kwargs):
+    with ProcessPoolExecutor(**kwargs) as executor:
+        try:
+            yield executor
+        except KeyboardInterrupt:
+            # Stop workers before __exit__ waits for queued pages. A second
+            # Ctrl+C must not interrupt cleanup and strand the remaining workers.
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+            if hasattr(executor, "terminate_workers"):
+                executor.terminate_workers()
+            else:
+                # Python < 3.14 has no public API to stop running tasks.
+                for worker in executor._processes.copy().values():
+                    worker.terminate()
+            raise SystemExit(130) from None
 
 
 def main():
@@ -1069,7 +1091,7 @@ def main():
         unit="page",
     )
     with (
-        ProcessPoolExecutor(**executor_kwargs) as executor,
+        page_executor(**executor_kwargs) as executor,
         tqdm(**tqdm_kwargs) as progress,
     ):
         futures = {}
