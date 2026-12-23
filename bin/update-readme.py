@@ -6,6 +6,7 @@ import os
 import re
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 # also import files from parent dir
 sys.path.insert(0, f"{os.path.dirname(os.path.dirname(__file__))}/src")
@@ -36,6 +37,9 @@ LANGUAGE_NAMES = {
 field_label_map_by_language = {
     # german
     "de": {
+        "Title": "Titel",
+        "Subtitle": "Untertitel",
+        "Date": "Datum",
         "Editor": "Herausgeber",
         "Compiler": "Zusammensteller",
         "Author": "Autor",
@@ -116,6 +120,39 @@ def metadata_fields(config, key, label=None):
     return [(label, values)]
 
 
+def original_lines(original, translate_label):
+    if not original:
+        return
+    books = original if isinstance(original, list) else [original]
+    multiple = len(books) > 1
+    if multiple:
+        yield "- Original:"
+    for data in books:
+        book = SimpleNamespace(title=None, subtitle=None, author=None, editor=None, date=None)
+        vars(book).update(data)
+        name, _ = book_titles(book)
+        prefix = "  -" if multiple else "- Original:"
+        yield f"{prefix} {name}".rstrip()
+        indent = "    " if multiple else "  "
+        for key in dict.fromkeys(("title", "subtitle", "author", "date", "publisher", *data)):
+            value = data.get(key)
+            if not value:
+                continue
+            if key == "isbn":
+                fields = isbn_fields(value) or [("ISBN", value)]
+            elif key == "goodreads":
+                fields = goodreads_fields(value)
+            elif key == "language":
+                fields = [("Language", LANGUAGE_NAMES.get(value, value))]
+            else:
+                label = "Store URL" if key == "store_url" else key.replace("_", " ").capitalize()
+                fields = metadata_fields(book, key, label)
+            for label, value in fields:
+                if isinstance(value, list):
+                    value = ", ".join(map(str, value))
+                yield f"{indent}- {translate_label(label)}: {value}"
+
+
 def readme_sections(config):
     date = str(config.date or "")
     title = config.title
@@ -141,7 +178,6 @@ def readme_sections(config):
         extent_field(config.extent),
         *isbn_fields(config.isbn),
         *goodreads_fields(config.goodreads),
-        # TODO render: original_language, original_title, original_subtitle, original_date, original_isbn, ...
     )
     translate_label = lambda x: x
     if language in field_label_map_by_language:
@@ -157,6 +193,7 @@ def readme_sections(config):
             return "\n  " + ",\n  ".join(value)
         return f" {value}"
     metadata = [f"- {translate_label(label)}:{render_value(value)}" for label, value in fields if value]
+    metadata.extend(original_lines(getattr(config, "original", None), translate_label))
     if metadata:
         description.append("\n".join(metadata))
 
