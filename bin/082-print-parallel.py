@@ -82,6 +82,17 @@ def parse_args():
         ),
     )
 
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument(
+        "--default-printer",
+        action="store_true",
+        help="print the entire job on the default CUPS printer",
+    )
+    selection.add_argument(
+        "--printers",
+        help='override printers.json with space-separated CUPS names, e.g. "Printer1 Printer2"',
+    )
+
     parser.add_argument(
         "--printers-json", # args.printers_json
         default=default_printers_json,
@@ -1083,6 +1094,23 @@ def print_raster_ipp(
     )
 
 
+def get_default_printer():
+    result = subprocess.run(
+        ["lpstat", "-d"],
+        env={**os.environ, "LC_ALL": "C"},
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode:
+        raise ValueError(result.stderr.strip() or "could not query the default CUPS printer")
+
+    prefix = "system default destination:"
+    printer = result.stdout.removeprefix(prefix).strip()
+    if not result.stdout.startswith(prefix) or not printer:
+        raise ValueError("no default CUPS printer configured")
+    return printer
+
+
 def get_cups_printer_uris():
     """
     Return a dictionary:
@@ -1690,8 +1718,13 @@ def main():
             print(f"error: zero image not found: {args.zero_image}")
             sys.exit(1)
 
-    with open(os.path.expanduser(args.printers_json)) as f:
-        printers = json.load(f)
+    if args.default_printer:
+        printers = [get_default_printer()]
+    elif args.printers is not None:
+        printers = args.printers.split()
+    else:
+        with open(os.path.expanduser(args.printers_json)) as f:
+            printers = json.load(f)
 
     printer_count = len(printers)
 
