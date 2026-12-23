@@ -102,6 +102,10 @@ class ImportTest(unittest.TestCase):
                          + "Text " * 8 + "Schluss.\n\nAbsatz zwei.\n")
         self.assertLessEqual(max(map(len, description.splitlines())), 80)
 
+    def test_description_trailing_whitespace(self):
+        self.assertEqual(wrap_description("  eins\t zwei   \n \t\nEnde\t", width=11),
+                         "  eins\nzwei\n\nEnde")
+
     def test_keep_abbreviations_together(self):
         for title in ("Dr.", "Prof.", "Dr. phil.", "Dr. med.", "Univ.-Doz.", "A. B. C. D."):
             with self.subTest(title=title):

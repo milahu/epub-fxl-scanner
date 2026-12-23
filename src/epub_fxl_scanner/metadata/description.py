@@ -17,6 +17,7 @@ def wrap_description(text, width=80):
     """Prefer sentence boundaries, then commas, then ordinary word breaks."""
     lines = []
     for line in text.split("\n"):
+        line = line.rstrip()
         while len(line) > width:
             split = None
             best = 0
@@ -37,7 +38,7 @@ def wrap_description(text, width=80):
                     split, best = match, priority
             if split is None:
                 break
-            lines.append(line[:split.start()])
+            lines.append(line[:split.start()].rstrip())
             line = line[split.end():]
         lines.append(line)
     return "\n".join(lines)
