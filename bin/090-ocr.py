@@ -267,7 +267,8 @@ def main():
         tqdm(**tqdm_kwargs) as pbar,
     ):
         for result in pool.imap_unordered(run_tesseract, tasks):
-            if result:
+            # ignore "ok" results like "001.tiff: ok"
+            if result and not result.endswith(": ok"):
                 tqdm.write(result)
             pbar.update(1)
             num_pages += 1
