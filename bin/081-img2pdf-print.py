@@ -16,7 +16,9 @@ print_two_pages_per_page = True
 
 def main():
     config = load_config()
-    pdf = "080-img2pdf.pdf"
+    # pdf = "080-img2pdf.pdf"
+    # get PDF path from first CLI argument
+    pdf = sys.argv[1]
     binding_edge = "short" if print_two_pages_per_page else "long"
     lp = [
         "lp",
@@ -26,7 +28,7 @@ def main():
     ]
 
     if not print_two_pages_per_page:
-        subprocess.run([*lp, *sys.argv[1:], pdf], check=True)
+        subprocess.run([*lp, *sys.argv[2:], pdf], check=True)
         return
 
     # the page before page one is page zero
@@ -45,7 +47,7 @@ def main():
             check=True,
         )
         subprocess.run(
-            [*lp, "-o", "number-up=2", *sys.argv[1:], print_pdf],
+            [*lp, "-o", "number-up=2", *sys.argv[2:], print_pdf],
             check=True,
         )
 
