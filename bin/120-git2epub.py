@@ -10,6 +10,11 @@ import textwrap
 import subprocess
 from pathlib import Path
 
+# filenames of git init files
+GIT_TREE_STEM = "git-tree"
+GIT_COMMIT_STEM = "git-commit"
+GIT_INIT_PY = "git-init.py"
+
 
 def fatal(msg):
     print(f"fatal: {msg}", file=sys.stderr)
@@ -70,7 +75,7 @@ def iter_working_files():
                 continue
             if name.startswith(MAGIC_PREFIX) and name.endswith(".txt"):
                 continue
-            if name.startswith(".git-tree-") and name.endswith(".txt"):
+            if name.startswith(f"{GIT_TREE_STEM}-") and name.endswith(".txt"):
                 continue
             path = os.path.join(root, name)
             rel = os.path.relpath(path, ".")
@@ -255,7 +260,7 @@ def git_sort_key(name_bytes):
 
 
 def read_expected_tree(tree_hash):
-    path = f".git-tree-{tree_hash}.txt"
+    path = f"{GIT_TREE_STEM}-{tree_hash}.txt"
     if not os.path.exists(path):
         fatal("missing expected tree file " + path)
 
@@ -284,16 +289,16 @@ def git_init_main():
         expected_txt = read_expected_tree(expected_tree)
         actual_txt = dump_tree_text(blobs, trees)
 
-        with open(".git-tree-actual.txt", "wb") as f:
+        with open(f"{GIT_TREE_STEM}-actual.txt", "wb") as f:
             f.write(actual_txt)
 
         fatal(
             "reconstructed tree does not match commit\n\n"
             "expected tree hash: " + expected_tree + "\n"
             "actual tree hash:   " + root_tree + "\n\n"
-            "wrote reconstructed tree to .git-tree-actual.txt\n"
+            f"wrote reconstructed tree to {GIT_TREE_STEM}-actual.txt\n"
             "diff with:\n"
-            f"  diff -u .git-tree-{expected_tree}.txt .git-tree-actual.txt"
+            f"  diff -u {GIT_TREE_STEM}-{expected_tree}.txt {GIT_TREE_STEM}-actual.txt"
         )
 
     with open(".git/HEAD", "w") as f:
@@ -308,9 +313,9 @@ def git_init_main():
     subprocess.check_call(["git", "read-tree", "HEAD"])
 
     # remove untracked files
-    os.unlink(".git-init.py")
-    os.unlink(f".git-tree-{root_tree}.txt")
-    os.unlink(f".git-commit-{commit_hash}.txt")
+    os.unlink(GIT_INIT_PY)
+    os.unlink(f"{GIT_TREE_STEM}-{root_tree}.txt")
+    os.unlink(f"{GIT_COMMIT_STEM}-{commit_hash}.txt")
 
     subprocess.check_call(["git", "status"])
 
@@ -345,8 +350,8 @@ def generate_git_init_source():
         "import hashlib\n"
         "import zlib\n\n"
         "import subprocess\n\n"
-        "MAGIC_PREFIX = '.git-commit-'\n"
-        "MAGIC_SCRIPT = '.git-init.py'\n\n"
+        f"MAGIC_PREFIX = '{GIT_COMMIT_STEM}-'\n"
+        f"MAGIC_SCRIPT = '{GIT_INIT_PY}'\n\n"
     )
 
     for fn in GIT_INIT_FUNCTIONS:
@@ -461,15 +466,15 @@ def main(out_epub):
         tree_bytes = git(
             ["ls-tree", "-r", "-t", "--full-tree", "HEAD"]
         )
-        zi = zipinfo(f".git-tree-{tree_hash}.txt")
+        zi = zipinfo(f"{GIT_TREE_STEM}-{tree_hash}.txt")
         zf.writestr(zi, tree_bytes)
 
         # 3. commit object
-        zi = zipinfo(f".git-commit-{commit_hash}.txt")
+        zi = zipinfo(f"{GIT_COMMIT_STEM}-{commit_hash}.txt")
         zf.writestr(zi, commit_data)
 
         # 4. git init script
-        zi = zipinfo(".git-init.py", mode=0o755)
+        zi = zipinfo(GIT_INIT_PY, mode=0o755)
         zf.writestr(zi, generate_git_init_source().encode("utf-8"))
 
     print(out_epub)
