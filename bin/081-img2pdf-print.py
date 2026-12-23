@@ -25,6 +25,7 @@ def main():
         "-o", f"sides=two-sided-{binding_edge}-edge",
         "-o", "media=A4",
         "-o", "print-quality=best",
+        "-o", "fit-to-page", # fit to paper = no margin
     ]
 
     if not print_two_pages_per_page:
