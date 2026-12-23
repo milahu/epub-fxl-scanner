@@ -416,7 +416,10 @@ def main(out_epub):
         )
 
     if os.path.exists(out_epub):
-        raise ValueError(f"output file exists: {out_epub!r}")
+        # raise ValueError(f"output file exists: {out_epub!r}")
+        print(f"keeping output file: {out_epub!r}", file=sys.stderr)
+        print(out_epub)
+        sys.exit()
 
     # List tracked files in HEAD
     # Format: <mode> <type> <object> <path>
