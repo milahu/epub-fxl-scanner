@@ -2,10 +2,12 @@
 
 import argparse
 from pathlib import Path
+import re
 import sys
+import xml.etree.ElementTree as ET
 from tempfile import TemporaryDirectory
 
-from PIL import Image, ImageOps, ImageStat
+from PIL import Image, ImageChops, ImageOps, ImageStat
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen.canvas import Canvas
@@ -41,6 +43,90 @@ def scan_paths(directory, image_format):
         yield path
 
 
+def darken_text(image, hocr, original=None):
+    """Turn colored ink on light paper black within hOCR text regions."""
+    try:
+        root = ET.parse(hocr)
+    except FileNotFoundError:
+        return
+    except (ET.ParseError, OSError) as error:
+        print(f"warning: skipping {hocr}: {error}", file=sys.stderr)
+        return
+
+    regions, photos = [], []
+    line_types = {"ocr_line", "ocr_header", "ocr_textfloat", "ocr_caption"}
+    sx = sy = 1
+    left = top = 0
+    for element in root.iter():
+        kind = element.get("class")
+        # Word coordinates can disagree with their parent line (e.g. edited OCR).
+        if kind in line_types:
+            if any(child.get("class") == "ocrx_word" for child in element.iter()):
+                continue
+        elif kind not in ("ocr_page", "ocrx_word", "ocr_photo", "ocr_graphic"):
+            continue
+        match = re.search(r"\bbbox (\d+) (\d+) (\d+) (\d+)", element.get("title", ""))
+        if not match:
+            continue
+        box = tuple(map(int, match.groups()))
+        if kind == "ocr_page":
+            left, top, right, bottom = box
+            if right <= left or bottom <= top:
+                return
+            sx = image.width / (right - left)
+            sy = image.height / (bottom - top)
+        elif kind in ("ocr_photo", "ocr_graphic"):
+            photos.append(box)
+        else:
+            regions.append((box, kind == "ocrx_word"))
+
+    def local_box(bounds, origin):
+        x, y, r, b = bounds
+        return (round((x - left) * sx) - origin[0], round((y - top) * sy) - origin[1],
+                round((r - left) * sx) - origin[0], round((b - top) * sy) - origin[1])
+
+    for bounds, is_word in regions:
+        x, y, r, b = bounds
+        # Include faint edges that Tesseract leaves outside the text bounds.
+        pad = max(1, (b - y) // 8)
+        x, y, r, b = x - pad, y - pad, r + pad, b + pad
+        box = (max(0, round((x - left) * sx)), max(0, round((y - top) * sy)),
+               min(image.width, round((r - left) * sx)), min(image.height, round((b - top) * sy)))
+        if box[0] >= box[2] or box[1] >= box[3]:
+            continue
+        red, green, blue = image.crop(box).split()
+        # The darkest channel retains the ink coverage of saturated colors.
+        ink = ImageChops.darker(ImageChops.darker(red, green), blue)
+        if ImageStat.Stat(ink).median[0] < 220:
+            continue
+        brightest = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+        chroma = ImageChops.subtract(brightest, ink)
+        if chroma.getextrema()[1] < 32:
+            continue
+        # Inverted saturated ink can be pale pink. Boost its contrast against
+        # white paper without darkening neutral pixels by the same amount.
+        ink = ImageChops.subtract(ink, chroma.point(lambda v: 2 * v))
+        mask = None
+        for px, py, pr, pb in photos:
+            if x < pr and r > px and y < pb and b > py:
+                # A photo can touch just the padding of an otherwise valid word.
+                if mask is None:
+                    mask = Image.new("L", ink.size, 255)
+                mask.paste(0, local_box((px, py, pr, pb), box))
+        if mask is not None and is_word:
+            # Tesseract can label a whole title as a photo. Trust individual
+            # words on light backgrounds, but keep their padding masked.
+            word_box = local_box(bounds, box)
+            mask.paste(255, word_box)
+            if original is not None:
+                # Inversion clips saturated colors. Recover ink strength from
+                # the original scan so faint cover texture stays light.
+                red, green, blue = original.crop(box).split()
+                strength = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+                ink.paste(ImageOps.invert(strength).crop(word_box), word_box)
+        image.paste(ink.point(lambda v: (v - 64) * 255 / 176), box, mask)
+
+
 def draw_scan(pdf, path, *, light_mode=False, high_contrast=False, debug=False):
     with Image.open(path) as source:
         image = ImageOps.exif_transpose(source)
@@ -54,12 +140,14 @@ def draw_scan(pdf, path, *, light_mode=False, high_contrast=False, debug=False):
         markers = ""
         markers += ".debug"
         inverted = light_mode and ImageStat.Stat(image.convert("L")).mean[0] < 128
+        original = None
         if inverted:
             if image.mode == "L":
                 image = ImageOps.invert(image)
             else:
                 # CSS invert() hue-rotate(180deg) adds 255 - 2 * luma to each channel.
-                image = image.convert("RGB").convert("RGB", (
+                original = image if image.mode == "RGB" else image.convert("RGB")
+                image = original.convert("RGB", (
                      0.574, -1.430, -0.144, 255,
                     -0.426, -0.430, -0.144, 255,
                     -0.426, -1.430,  0.856, 255,
@@ -68,6 +156,8 @@ def draw_scan(pdf, path, *, light_mode=False, high_contrast=False, debug=False):
         if high_contrast:
             if image.mode == "CMYK":
                 image = image.convert("RGB")
+            if image.mode == "RGB":
+                darken_text(image, Path("090-ocr") / f"{path.stem}.hocr", original)
             # Clip channels outside 112–144, retaining a short ramp for smooth text edges.
             image = image.point(lambda value: 8 * (value - 112))
             markers += ".high-contrast"
@@ -130,12 +220,15 @@ def write_pdf(args):
         blank_pages.update((config.cover_inside_back_page, config.cover_inside_front_page))
 
     last_page = max(max(scans), config.num_pages, *blank_pages)
+    pages = [page for page in range(1, last_page + 1) if args.pages(page)]
+    if not pages:
+        raise ValueError(f"no pages selected in range 1-{last_page}")
     inverted_pages = []
     with TemporaryDirectory(dir=output.parent) as temp_dir:
         print(f"writing {Path(temp_dir).name}/{output.name}")
         temp_pdf = Path(temp_dir) / output.name
         pdf = Canvas(str(temp_pdf), pagesize=A4, pageCompression=1)
-        for page in range(1, last_page + 1):
+        for page in pages:
             if page in scans and page not in blank_pages:
                 try:
                     if draw_scan(
@@ -163,11 +256,13 @@ def main():
     parser = argparse.ArgumentParser(description="Build an A4 PDF from numbered EPUB scans.")
     parser.add_argument("--src", type=Path, metavar="DIR", help="Read images from DIR without fallback.")
     parser.add_argument("--image-format", metavar="FORMAT", help="Image filename extension, e.g. tiff.")
+    parser.add_argument("--pages", type=make_filter_page, default="all", metavar="PAGE_SPEC",
+                        help="Process and include only these pages, e.g. 1,5,10-12 (default: all).")
     parser.add_argument("--light-mode", action="store_true", help="Invert dark pages and rotate hue by 180 degrees.")
     parser.add_argument("--light-mode-exclude", type=make_filter_page, default="none", metavar="PAGES",
-                        help="Skip inversion for these pages, e.g. 1,5,10-12.")
+                        help="Skip light mode for these pages, e.g. 1,5,10-12.")
     parser.add_argument("--force", action="store_true", help="Replace an existing output PDF.")
-    parser.add_argument("--high-contrast", action="store_true", help="Deepen dark grays and brighten light grays.")
+    parser.add_argument("--high-contrast", action="store_true", help="Increase contrast and darken colored text using 090-ocr/*.hocr when available.")
     parser.add_argument("--debug", action="store_true", help="Save processed images next to the source scans.")
     parser.add_argument("--output", type=Path, metavar="PATH", default=Path("080-img2pdf.pdf"),
                         help="Write the PDF to PATH (default: %(default)s).")
