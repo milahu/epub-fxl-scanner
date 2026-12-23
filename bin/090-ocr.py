@@ -241,6 +241,9 @@ def main():
     src_dir = Path("..") / src
     inputs = sorted(src_dir.glob(f"*.{config.scan_format}"))
 
+    # ignore debug files
+    inputs = filter(lambda path: (not ".debug." in path.name), inputs)
+
     tasks = [
         (
             str(inp),
