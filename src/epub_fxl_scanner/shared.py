@@ -371,6 +371,9 @@ def load_config(config_path=config_path, base_config=None, *, strict=True, **kwa
     if not hasattr(config, "physical_book_parts"):
         config.physical_book_parts = []
 
+    if not hasattr(config, "missing_pages"):
+        config.missing_pages = []
+
     # Select these ebook pages in order to recover the physical book.
     if config.physical_book_parts:
         config.physical_page_sequence = ",".join(

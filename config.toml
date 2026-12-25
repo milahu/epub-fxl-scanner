@@ -76,6 +76,9 @@ num_pages = 0
 # - first_printed_page: None if unnumbered, 1 for Roman "I"
 # - first_output_page
 
+missing_pages = [
+]
+
 # the "cover page" of the main part
 # with the book title and author, printed black on white
 # in most books this is page 3
