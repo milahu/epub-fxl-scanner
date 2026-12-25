@@ -144,7 +144,49 @@ def source_coordinates(matrix, x, y):
     return np.float32(sx), np.float32(sy)
 
 
-def page_corners(gray, cropped_edge, dims, clean_cropped_shadow):
+def sustained_edge_points(gray, image, edge, search, expected):
+    """Look inward from the backing for roughly 1 mm of continuous paper."""
+    vertical = edge in ("left", "right")
+    profiles = gray if vertical else gray.T
+    if edge in ("right", "bottom"):
+        profiles = profiles[:, ::-1]
+    length, depth = profiles.shape
+    span = max(5, round(expected / 180))
+    strip = profiles[:, :search + span]
+    # Keep bright and dark runs separate so the shadow of a white scanner
+    # streak cannot extend it into an apparent sheet of paper.
+    bright = cv2.inRange(strip, 155, 255)
+    dark = cv2.inRange(strip, 0, 79)
+    if image is not None and image.ndim == 3:
+        color = image if vertical else image.swapaxes(0, 1)
+        if edge in ("right", "bottom"):
+            color = color[:, ::-1]
+        color = color[:, :strip.shape[1]]
+        # Saturated ink can have the same luminance as the neutral backing.
+        scale = np.iinfo(color.dtype).max / 255
+        dark[np.ptp(color, axis=2) > 40 * scale] = 255
+
+    kernel = np.ones((1, span), np.uint8)
+
+    def sustained(mask):
+        mask = cv2.medianBlur(mask, 5)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 5), np.uint8))
+        return cv2.erode(mask, kernel, anchor=(0, 0))[:, :search]
+
+    runs = sustained(bright) | sustained(dark)
+    along = np.flatnonzero(runs.any(axis=1))
+    across = runs[along].argmax(axis=1)
+    # Require scanner backing outside the transition, excluding white padding.
+    offsets = np.arange(4, span + 1)
+    outside = np.median(strip[along[:, None], np.maximum(0, across[:, None] - offsets)], axis=1)
+    valid = (across >= 4) & (outside >= 80) & (outside <= 180)
+    if edge in ("right", "bottom"):
+        across = depth - 1 - across
+    xy = (across, along) if vertical else (along, across)
+    return np.column_stack(xy)[valid].astype(np.float32)
+
+
+def page_corners(gray, cropped_edge, dims, clean_cropped_shadow, image=None):
     """Fit visible paper edges, using the scan boundary for clipped edges."""
     h, w = gray.shape
     edge_ids = [getattr(remove_page_borders, f"EDGE_{edge.upper()}") for edge in EDGES]
@@ -170,8 +212,11 @@ def page_corners(gray, cropped_edge, dims, clean_cropped_shadow):
         search = min(depth // 3, max(round(depth * .08), round(depth - .94 * expected)))
         axis = 0 if horizontal else 1
         candidates = []
-        for mask_index, mask in enumerate(masks):
-            points = remove_page_borders.detect_edge_points(gray, mask, edge_id, max(4, search))
+        for mask in (*masks, None):
+            if mask is None:
+                points = sustained_edge_points(gray, image, edge, search, expected)
+            else:
+                points = remove_page_borders.detect_edge_points(gray, mask, edge_id, max(4, search))
             points = points.reshape(-1, 2)
             points = points[(points[:, axis] > .10 * length) &
                             (points[:, axis] < .90 * length)]
@@ -182,12 +227,20 @@ def page_corners(gray, cropped_edge, dims, clean_cropped_shadow):
             distances = abs((points[:, 0] - x0) * vy - (points[:, 1] - y0) * vx)
             inliers = points[distances < max(5, depth * .003)]
             if len(inliers) >= .25 * length:
-                candidates.append((len(inliers), line, inliers, mask_index))
+                if mask is None:
+                    # Keep the original subpixel fit and per-profile cleanup
+                    # when the sustained transition confirms the same edge.
+                    candidates = [candidate for candidate in candidates
+                                  if np.median(abs((candidate[2][:, 0] - x0) * vy -
+                                                   (candidate[2][:, 1] - y0) * vx)) <= 5]
+                    if candidates:
+                        break
+                candidates.append((len(inliers), line, inliers, mask is masks[0]))
         if candidates:
-            _, line, points, mask_index = max(candidates, key=lambda item: item[0])
+            _, line, points, is_bright = max(candidates, key=lambda item: item[0])
             lines.append(line)
             curves[edge_id] = points
-            if mask_index == 0:
+            if is_bright:
                 limits[edge] = bright_paper_limit(gray, line, edge)
         else:
             lines.append(boundary)
@@ -274,7 +327,7 @@ def prepare(path, page, metadata, config, size):
             float(metadata.get("page_height_mm", config.page_height_mm)) * dpi / 25.4)
     gray = gray8(image)
     corners, edge_points, paper_limits = page_corners(
-        gray, cropped_edge, dims, getattr(config, "clean_scan_top_shadow", True),
+        gray, cropped_edge, dims, getattr(config, "clean_scan_top_shadow", True), image,
     )
     width, height = size
     left, right = 0., width - 1.
