@@ -189,6 +189,23 @@ def image_source(config, src, image_format):
     raise ValueError(f"{directory} missing and no .{image_format} images in 055-merge-scans or 040-scan-pages.*")
 
 
+def scans_in_physical_order(parts, last_page):
+    # Keep any scans beyond the configured book in their original positions.
+    pages = list(range(1, last_page + 1))
+    mappings = []
+    for part in parts:
+        scan = part["first_output_page"]
+        physical = part["first_physical_page"]
+        if scan == physical:
+            continue
+        count = part["num_pages"]
+        pages[physical - 1:physical - 1 + count] = range(scan, scan + count)
+        mappings.append(f"  scanned {scan}-{scan + count - 1} -> physical {physical}-{physical + count - 1}")
+    if mappings:
+        print("Restoring physical book order (full book):", *mappings, sep="\n")
+    return pages
+
+
 def write_pdf(args):
     output = args.output
     if not args.force and output.exists():
@@ -220,7 +237,8 @@ def write_pdf(args):
         blank_pages.update((config.cover_inside_back_page, config.cover_inside_front_page))
 
     last_page = max(max(scans), config.num_pages, *blank_pages)
-    pages = [page for page in range(1, last_page + 1) if args.pages(page)]
+    ordered_scans = scans_in_physical_order(config.physical_book_parts, last_page)
+    pages = [page for page in ordered_scans if args.pages(page)]
     if not pages:
         raise ValueError(f"no pages selected in range 1-{last_page}")
     inverted_pages = []
@@ -248,7 +266,7 @@ def write_pdf(args):
             # Avoid overwriting a file created while rendering.
             output.hardlink_to(temp_pdf)
         if args.light_mode:
-            print(f"inverted pages: {format_page_ranges(inverted_pages)}")
+            print(f"inverted pages: {format_page_ranges(sorted(inverted_pages))}")
         print(f"done {output}")
 
 
@@ -257,7 +275,8 @@ def main():
     parser.add_argument("--src", type=Path, metavar="DIR", help="Read images from DIR without fallback.")
     parser.add_argument("--image-format", metavar="FORMAT", help="Image filename extension, e.g. tiff.")
     parser.add_argument("--pages", type=make_filter_page, default="all", metavar="PAGE_SPEC",
-                        help="Process and include only these pages, e.g. 1,5,10-12 (default: all).")
+                        help="Select pages by scan number, e.g. 1,5,10-12 (default: all). "
+                             "Scan 1 is page 1 of the main part. The PDF follows physical book order.")
     parser.add_argument("--light-mode", action="store_true", help="Invert dark pages and rotate hue by 180 degrees.")
     parser.add_argument("--light-mode-exclude", type=make_filter_page, default="none", metavar="PAGES",
                         help="Skip light mode for these pages, e.g. 1,5,10-12.")
