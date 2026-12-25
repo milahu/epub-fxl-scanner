@@ -150,12 +150,6 @@ book_depth_mm = { expr = "{pages_block_depth_mm} + 0.6" }
 # Unbinding removes 5 mm by default. Override individual widths when measured.
 unbinded_page_width_mm = { expr = "{page_width_mm} - 5" }
 
-# crooked unbinding
-unbinded_page_width_front_top_mm = { expr = "{unbinded_page_width_mm} + 0" }
-unbinded_page_width_front_bottom_mm = { expr = "{unbinded_page_width_mm} + 0" }
-unbinded_page_width_back_top_mm = { expr = "{unbinded_page_width_mm} + 0" }
-unbinded_page_width_back_bottom_mm = { expr = "{unbinded_page_width_mm} + 0" }
-
 # Text block height runs from the first ascender line to the last baseline.
 text_block_width_mm = 0
 text_block_height_mm = 0
