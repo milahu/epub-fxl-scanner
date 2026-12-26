@@ -21,6 +21,7 @@ import time
 import cv2
 import numpy as np
 import psutil
+from PIL import Image
 from tqdm import tqdm
 
 # also import files from parent dir
@@ -45,49 +46,68 @@ INPUT_DIR = Path("040-scan-pages")
 REVIEW_DIR = Path(Path(__file__).stem + f".{int(time.time())}")
 
 # Detection parameters
-WHITE_THRESHOLD = 245
-WHITE_ROW_RATIO = 0.98
-
-MIN_LINE_HEIGHT_RATIO = 0.25
+BACKGROUND_ROWS = 24
+MIN_BACKGROUND_ROWS = 6
 MAX_LINE_WIDTH = 4
-
-DARK_LINE_THRESHOLD = 8
-# LIGHT_LINE_THRESHOLD = 8
-
-MIN_SCORE = 80
-
-MAX_PAGE_GAP = 4
+LINE_THRESHOLD = 8
 
 IMAGE_VIEWER = "feh"
 # TODO move to config
 # IMAGE_VIEWER = config.image_viewer
 
 
-def find_bottom_white_rectangle(gray):
-    """
-    Find the scanner-added white rectangle at the bottom.
-    Returns the first row after the rectangle.
-    """
+def read_scan(filename):
+    # The scanner writes a single contiguous, uncompressed TIFF strip.
+    # Map it so that finding the trailing edge only reads the last few rows
+    # and the white padding. Let OpenCV decode other layouts and formats.
+    try:
+        with Image.open(filename) as image:
+            if image.format == "TIFF" and len(image.tile) == 1:
+                codec, bounds, offset, args = image.tile[0]
+                if (
+                    codec == "raw" and image.mode in ("RGB", "L")
+                    and bounds == (0, 0, image.width, image.height)
+                    and args == (image.mode, 0, 1)
+                    and image.getexif().get(274, 1) == 1
+                ):
+                    shape = (image.height, image.width)
+                    if image.mode == "RGB":
+                        shape += (3,)
+                    return np.memmap(filename, dtype=np.uint8, mode="r",
+                                     offset=offset, shape=shape)
+    except (OSError, ValueError):
+        pass
+    return cv2.imread(str(filename), cv2.IMREAD_GRAYSCALE)
 
-    h, w = gray.shape
 
-    white_rows = []
-
-    for y in range(h - 1, -1, -1):
-
-        row = gray[y]
-
-        ratio = np.mean(row > WHITE_THRESHOLD)
-
-        if ratio > WHITE_ROW_RATIO:
-            white_rows.append(y)
-        else:
+def scanner_background(image):
+    # Raw 040 scans are still in feed orientation. config.scan_top_edge
+    # enters first, so the opposite book edge is always at high Y.
+    # Skip solid white padding in blocks, sampling across the full width.
+    end, width = image.shape[:2]
+    step = max(1, width // 128)
+    while end:
+        start = max(0, end - 64)
+        sample = image[start:end, ::step]
+        rows = np.flatnonzero(np.mean(sample, axis=tuple(range(1, sample.ndim))) < 245)
+        if rows.size:
+            end = start + int(rows[-1]) + 1
             break
+        end = start
 
-    if len(white_rows) == 0:
-        return h
+    strip = image[max(0, end - BACKGROUND_ROWS):end]
+    if len(strip) < MIN_BACKGROUND_ROWS:
+        return None
+    if strip.ndim == 3:
+        strip = cv2.cvtColor(strip, cv2.COLOR_RGB2GRAY)
 
-    return min(white_rows)
+    # Stop at the page, including when a skewed corner enters the strip.
+    sample = strip[:, ::step]
+    gray_rows = np.mean((sample > 50) & (sample < 200), axis=1) >= 0.98
+    rejected = np.flatnonzero(~gray_rows)
+    if rejected.size:
+        strip = strip[rejected[-1] + 1:]
+    return strip if len(strip) >= MIN_BACKGROUND_ROWS else None
 
 
 def make_detection(
@@ -111,146 +131,45 @@ def make_detection(
     }
 
 
-def detect_vertical_lines(gray):
+def detect_vertical_lines(image, threshold=LINE_THRESHOLD):
+    strip = scanner_background(image)
+    if strip is None:
+        return []
 
-    h, w = gray.shape
-
-    # Ignore bottom scanner white rectangle
-    scan_end = find_bottom_white_rectangle(gray)
-
-    work = gray[:scan_end, :]
-
-    # ------------------------------------------------------------
-    # Method 1:
-    # Column deviation from local neighborhood
-    # ------------------------------------------------------------
-
-    # smooth horizontal noise but keep vertical structures
-    blurred = cv2.GaussianBlur(work, (5, 5), 0)
-
-    # Difference to horizontal neighbors
-    left = np.roll(blurred, 2, axis=1)
-    right = np.roll(blurred, -2, axis=1)
-
-    background = (left.astype(np.float32) + right.astype(np.float32)) / 2
-
-    deviation = blurred.astype(np.float32) - background
-
-    # A scanner line can be darker on gray background
-    # and lighter on white paper.
-    score = np.maximum(deviation, -deviation)
-
-    # Average vertically
-    column_score = np.mean(score, axis=0)
-
-    # ------------------------------------------------------------
-    # Candidate columns
-    # ------------------------------------------------------------
-
-    candidates = column_score > DARK_LINE_THRESHOLD
-
-    # Group neighboring columns
-    groups = []
-    x = 0
-    while x < w:
-        if candidates[x]:
-            start = x
-            while x < w and candidates[x]:
-                x += 1
-            end = x
-            if end - start <= MAX_LINE_WIDTH:
-                groups.append((start, end))
-        x += 1
-
-    # ------------------------------------------------------------
-    # Validate vertical persistence
-    # ------------------------------------------------------------
+    # Estimate the background separately on each row to follow the gradient
+    # near the paper. A horizontal median preserves narrow lines in the
+    # residual without producing artificial peaks on either side.
+    windows = np.lib.stride_tricks.sliding_window_view(
+        np.pad(strip, ((0, 0), (6, 6)), mode="edge"), 13, axis=1
+    )
+    background = np.median(windows, axis=2)
+    deviation = strip - background
+    profile = deviation.mean(axis=0)
+    candidates = np.abs(profile) > threshold
+    edges = np.flatnonzero(np.diff(candidates, prepend=False, append=False))
 
     lines = []
-    for start, end in groups:
-        region = score[:, start:end]
-        strong_pixels = np.mean(region > DARK_LINE_THRESHOLD)
-
-        # height_ratio = np.sum(np.max(region, axis=1) > DARK_LINE_THRESHOLD) / work.shape[0]
-        row_mask = (np.max(region, axis=1) > DARK_LINE_THRESHOLD)
-        height_ratio = np.mean(row_mask)
-        ys = np.where(row_mask)[0]
-
-        if len(ys):
-            y_start_ratio = ys[0] / work.shape[0]
-            y_end_ratio = ys[-1] / work.shape[0]
-        else:
-            y_start_ratio = 1
-            y_end_ratio = 0
-
-        if (
-            height_ratio > MIN_LINE_HEIGHT_RATIO
-            and strong_pixels > 0.05
-        ):
-            strength = column_score[start:end].max()
-            detection = make_detection(
-                start, # x_start
-                end - 1, # x_end
-                height_ratio,
-                y_start_ratio,
-                y_end_ratio,
-                strength,
-            )
-            lines.append(detection)
-
+    for start, end in edges.reshape(-1, 2).tolist():
+        if end - start > MAX_LINE_WIDTH:
+            continue
+        peak = start + np.argmax(np.abs(profile[start:end]))
+        # Ratios describe persistence within the exposed background only.
+        mask = deviation[:, peak] * np.sign(profile[peak]) > threshold / 2
+        ys = np.flatnonzero(mask)
+        if mask.mean() >= 0.6:
+            lines.append(make_detection(
+                start, end - 1, mask.mean(), ys[0] / len(strip),
+                (ys[-1] + 1) / len(strip), abs(profile[peak]),
+            ))
     return lines
 
 
-def extend_cluster_with_neighbors(
-        run,
-        all_detections,
-        tolerance=3,
-    ):
-
-    first_page = min(run.pages)
-    last_page = max(run.pages)
-
-    target_x = run.median_x
-
-    detection_candidates = [
-        d for d in all_detections
-        if abs(
-            ((d["x_start"]+d["x_end"])/2)
-            -
-            target_x
-        ) <= tolerance
-    ]
-
-    for detection in detection_candidates:
-
-        page_num = detection["page_num"]
-
-        # previous page:
-        # artifact should be at bottom
-        if page_num == first_page - 2:
-            if (
-                detection["y_start_ratio"] > 0.3
-                and detection["y_end_ratio"] > 0.8
-            ):
-                run.add_detection(detection)
-
-        # next page:
-        # artifact should be at top/middle
-        if page_num == last_page + 2:
-            if (
-                detection["y_start_ratio"] < 0.2
-                and detection["y_end_ratio"] < 0.9
-            ):
-                run.add_detection(detection)
-
-
-def detect_page(filename):
-    img = cv2.imread(str(filename), cv2.IMREAD_COLOR)
-    if img is None:
+def detect_page(filename, threshold=LINE_THRESHOLD):
+    image = read_scan(filename)
+    if image is None:
         print("Cannot read:", filename)
         return []
-    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    return detect_vertical_lines(gray)
+    return detect_vertical_lines(image, threshold)
 
 
 class ArtifactGroup:
@@ -348,57 +267,6 @@ def continuity_score(run):
     return longest
 
 
-def detect_known_artifact(gray, x, width=5):
-    h, w = gray.shape
-
-    x1 = max(0, int(round(x - width)))
-    x2 = min(w, int(round(x + width + 1)))
-
-    strip = gray[:, x1:x2]
-
-    # compare against nearby columns
-    left = gray[:, max(0, x1-10):x1]
-    right = gray[:, x2:min(w, x2+10)]
-
-    if left.size == 0 or right.size == 0:
-        return None
-
-    background = ( np.mean(left, axis=1) + np.mean(right, axis=1)) / 2
-
-    line = np.mean(strip, axis=1)
-
-    diff = np.abs(line.astype(np.float32) - background)
-
-    # lower threshold for known artifact position
-    mask = diff > 3
-
-    # `mask = diff > 3`
-    # this will also detect large document changes.
-    # Since this detector is only used at a known artifact X position,
-    # I would add a width consistency check:
-    if x2 - x1 > 20:
-        return None
-    # and maybe require a minimum strength:
-    if np.mean(diff[mask]) < 3:
-        return None
-    # Otherwise a dark image area crossing that X coordinate could create false positives.
-
-    ys = np.where(mask)[0]
-
-    if len(ys) == 0:
-        return None
-
-    detection = make_detection(
-        x_start = x1,
-        x_end = x2 - 1,
-        height_ratio = np.mean(mask),
-        y_start_ratio = ys[0] / h,
-        y_end_ratio = ys[-1] / h,
-        strength = np.mean(diff),
-    )
-    return detection
-
-
 def find_weak_scanner_artifacts(
         runs,
         all_detections,
@@ -453,11 +321,11 @@ def find_weak_scanner_artifacts(
                 # page_num can be out of range
                 # print(f"find_weak_scanner_artifacts: no filename for missing page_num={page_num}")
                 continue
-            img = cv2.imread(str(filename), cv2.IMREAD_GRAYSCALE)
-            # if img is None:
-            #     continue
-            detection = detect_known_artifact(img, x)
-            # print(f"find_weak_scanner_artifacts: detect_known_artifact -> detection={detection}")
+            candidates = detect_page(filename, threshold=LINE_THRESHOLD / 2)
+            detection = max(
+                (d for d in candidates if abs((d["x_start"] + d["x_end"]) / 2 - x) <= 3),
+                key=lambda d: d["strength"], default=None,
+            )
             if detection is None:
                 continue
             detection["page_num"] = page_num
