@@ -166,6 +166,28 @@ class ReviewTest(unittest.TestCase):
         QTest.keyClick(strips, Qt.Key_Q, Qt.ControlModifier)
         self.assertFalse(window.isVisible())
 
+    def test_playback_uses_compressed_page_starts(self):
+        for path in self.paths[:2]:
+            image = np.full((1500, 40, 3), 255, np.uint8)
+            image[:30] = 140
+            cv2.imwrite(str(path), image)
+        window = Review([run(self.paths)])
+        window.resize(900, 450)
+        window.show()
+        self.addCleanup(window.close)
+        QTest.qWaitForWindowExposed(window)
+        strips = window.strips
+        for _ in range(100):
+            QTest.qWait(10)
+            if len(strips.images) == len(self.paths):
+                break
+        strips.toggle_scroll()
+        for page, start in enumerate((30, 60, 1560), 1):
+            strips.advance_scroll()
+            self.assertEqual(strips.playback_page, page)
+            self.assertEqual(strips.horizontalScrollBar().value(),
+                             start // strips.rows * strips.pitch)
+
     def test_pan_and_autoscroll(self):
         window = Review([run(self.paths), run(self.paths[:2])])
         window.resize(900, 450)
@@ -179,11 +201,11 @@ class ReviewTest(unittest.TestCase):
             if len(strips.images) == len(self.paths):
                 break
         QTest.keyClick(strips, Qt.Key_Space)
-        self.assertEqual(strips.autoscroll.interval(), strips.pitch * 10)
+        self.assertEqual(strips.autoscroll.interval(), 200)
         strips.advance_scroll()
-        self.assertEqual(bar.value(), strips.pitch)
+        self.assertEqual(bar.value(), (1500 // strips.rows) * strips.pitch)
         strips.advance_scroll()
-        self.assertEqual(bar.value(), 2 * strips.pitch)
+        self.assertEqual(bar.value(), (3000 // strips.rows) * strips.pitch)
         QTest.keyClick(strips, Qt.Key_Space)
         paused = bar.value()
         QTest.qWait(60)

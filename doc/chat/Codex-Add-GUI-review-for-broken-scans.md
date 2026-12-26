@@ -1248,3 +1248,89 @@ The timer interval adapts to the strip width and zoom level, maintaining an aver
 Manual dragging remains unrestricted. Resuming autoscroll snaps back to the strip boundary.
 
 All seven tests passed.
+
+> ok, but the autoscroll is too slow. instead of jumping N strips, lets jump from page to page, so each page gets 0.2 seconds (like `self.page_time = 0.2` in `bin/view-pages.py`)
+
+<details><summary>2 previous messages</summary>
+
+> I’ll switch playback to one page every 0.2 seconds, using each page’s actual start after whitespace compression and keeping the left edge aligned to a strip.
+>
+> <details><summary>Explored a file, a search, ran 2 commands</summary>
+>
+> <details><summary>Explored a file, a search</summary>
+>
+> - Read `./src/epub_fxl_scanner/artifact_review.py`
+> - Searched for `page_time` in `view-pages.py`
+>
+> </details>
+>
+> - Ran `python - <<'PY'
+> p='src/epub_fxl_scanner/artifact_review.py'
+> s=open(p).read().replace('from collections import Counter','from bisect import bisect_left\nfrom collections import Counter').replace('        self.autoscroll = QTimer(self)','''        self.page_time = 0.2
+>         self.playback_page = None
+>         self.autoscroll = QTimer(self)
+>         self.autoscroll.setInterval(round(self.page_time * 1000))''')
+> s=s.replace('        bar.setValue(bar.value() + self.pitch)','''        column = bar.value() // self.pitch
+>         # Keep a page cursor because several short pages may share a column.
+>         # Resynchronize after panning, zooming, or restarting at the left edge.
+>         page = self.playback_page
+>         if page is None or self.images[page][0] // self.rows != column:
+>             page = bisect_left(self.images, column * self.rows, key=lambda item: item[0])
+>             if page == len(self.images) or self.images[page][0] // self.rows > column:
+>                 page -= 1
+>         if page + 1 < len(self.images):
+>             start = self.images[page + 1][0]
+>             target = start // self.rows * self.pitch
+>             if target > bar.maximum() and len(self.images) < len(self.columns):
+>                 return
+>             self.playback_page = page + 1
+>             bar.setValue(target)
+>         elif len(self.images) == len(self.columns):
+>             bar.setValue(bar.maximum())''').replace('            bar.setValue(0)\n        # A manual','            bar.setValue(0)\n            self.playback_page = None\n        # A manual').replace('        self.columns = list(page_columns(run).items())','        self.playback_page = None\n        self.columns = list(page_columns(run).items())')
+> a=s.index('        # One column per tick')
+> b=s.index('    def resizeEvent',a)
+> s=s[:a]+'\n'+s[b:]
+> open(p,'w').write(s)
+> p='tests/test_artifact_review.py'
+> s=open(p).read().replace('self.assertEqual(strips.autoscroll.interval(), strips.pitch * 10)','self.assertEqual(strips.autoscroll.interval(), 200)').replace('self.assertEqual(bar.value(), strips.pitch)','self.assertEqual(bar.value(), (1500 // strips.rows) * strips.pitch)').replace('self.assertEqual(bar.value(), 2 * strips.pitch)','self.assertEqual(bar.value(), (3000 // strips.rows) * strips.pitch)')
+> open(p,'w').write(s)
+> PY
+> /nix/store/qpsz97jh32lswv6xfsbm8irvkz2q8l5c-python3-3.14.10-env/bin/python -m unittest discover -s tests -p test_artifact_review.py -v; git diff --check`
+>
+> - Ran `python - <<'PY'
+> p='tests/test_artifact_review.py'
+> s=open(p).read().replace('    def test_pan_and_autoscroll(self):','''    def test_playback_uses_compressed_page_starts(self):
+>         for path in self.paths[:2]:
+>             image = np.full((1500, 40, 3), 255, np.uint8)
+>             image[:30] = 140
+>             cv2.imwrite(str(path), image)
+>         window = Review([run(self.paths)])
+>         window.resize(900, 450)
+>         window.show()
+>         self.addCleanup(window.close)
+>         QTest.qWaitForWindowExposed(window)
+>         strips = window.strips
+>         for _ in range(100):
+>             QTest.qWait(10)
+>             if len(strips.images) == len(self.paths):
+>                 break
+>         strips.toggle_scroll()
+>         for page, start in enumerate((30, 60, 1560), 1):
+>             strips.advance_scroll()
+>             self.assertEqual(strips.playback_page, page)
+>             self.assertEqual(strips.horizontalScrollBar().value(),
+>                              start // strips.rows * strips.pitch)
+>
+>     def test_pan_and_autoscroll(self):''')
+> open(p,'w').write(s)
+> PY
+> /nix/store/qpsz97jh32lswv6xfsbm8irvkz2q8l5c-python3-3.14.10-env/bin/python -m unittest discover -s tests -p test_artifact_review.py; git diff --check`
+>
+> </details>
+</details>
+
+Autoscroll now jumps **page by page at 0.2 seconds per page** (5 pages per second), matching `bin/view-pages.py`.
+
+It uses the actual page boundaries after whitespace compression, regardless of zoom level. Strip alignment at X=0 is preserved.
+
+All eight automated tests passed.

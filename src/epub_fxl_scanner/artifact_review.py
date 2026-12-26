@@ -1,5 +1,6 @@
 """Keyboard and mouse review of vertical scanner artifacts."""
 
+from bisect import bisect_left
 from collections import Counter
 import os
 import signal
@@ -66,7 +67,10 @@ class Strips(QAbstractScrollArea):
         self.setMouseTracking(True)
         self.drag_origin = None
         self.viewport().setCursor(Qt.OpenHandCursor)
+        self.page_time = 0.2
+        self.playback_page = None
         self.autoscroll = QTimer(self)
+        self.autoscroll.setInterval(round(self.page_time * 1000))
         self.autoscroll.timeout.connect(self.advance_scroll)
         self.play_button = QPushButton("Play (Space)")
         self.play_button.clicked.connect(self.toggle_scroll)
@@ -95,6 +99,7 @@ class Strips(QAbstractScrollArea):
             if not bar.maximum():
                 return
             bar.setValue(0)
+            self.playback_page = None
         # A manual pan may have left the first column partly offscreen.
         bar.setValue(bar.value() // self.pitch * self.pitch)
         self.play_button.setText("Pause (Space)")
@@ -102,13 +107,30 @@ class Strips(QAbstractScrollArea):
 
     def advance_scroll(self):
         bar = self.horizontalScrollBar()
-        bar.setValue(bar.value() + self.pitch)
+        column = bar.value() // self.pitch
+        # Keep a page cursor because several short pages may share a column.
+        # Resynchronize after panning, zooming, or restarting at the left edge.
+        page = self.playback_page
+        if page is None or self.images[page][0] // self.rows != column:
+            page = bisect_left(self.images, column * self.rows, key=lambda item: item[0])
+            if page == len(self.images) or self.images[page][0] // self.rows > column:
+                page -= 1
+        if page + 1 < len(self.images):
+            start = self.images[page + 1][0]
+            target = start // self.rows * self.pitch
+            if target > bar.maximum() and len(self.images) < len(self.columns):
+                return
+            self.playback_page = page + 1
+            bar.setValue(target)
+        elif len(self.images) == len(self.columns):
+            bar.setValue(bar.maximum())
         # The right edge can still grow while strips are being decoded.
         if bar.value() == bar.maximum() and len(self.images) == len(self.columns):
             self.pause_scroll()
 
     def set_run(self, run):
         self.pause_scroll()
+        self.playback_page = None
         self.columns = list(page_columns(run).items())
         self.images.clear()
         self.total_rows = 0
@@ -167,10 +189,6 @@ class Strips(QAbstractScrollArea):
         # Leave room on the right so even the last stop is column-aligned.
         visible = self.viewport().width() // self.pitch
         bar.setRange(0, max(0, count - visible) * self.pitch)
-        # One column per tick, keeping the average speed at 100 pixels/s.
-        interval = self.pitch * 10
-        if self.autoscroll.interval() != interval:
-            self.autoscroll.setInterval(interval)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
