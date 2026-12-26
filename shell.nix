@@ -67,5 +67,12 @@ mkShell {
   shellHook = ''
     # add bin to PATH
     export PATH="$PWD/bin:$PATH"
+
+    if [ -e "$HOME/src/archive-hocr-tools/bin/hocr-to-epub-fxl" ]; then
+      # add path to hocr-to-epub-fxl for bin/100-hocr2epub.py
+      # note: this overrides nur.repos.milahu.archive-hocr-tools
+      echo "using hocr-to-epub-fxl from $HOME/src/archive-hocr-tools/bin"
+      export PATH="$HOME/src/archive-hocr-tools/bin:$PATH"
+    fi
   '';
 }
