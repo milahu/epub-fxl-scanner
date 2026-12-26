@@ -60,6 +60,8 @@ from epub_fxl_scanner.shared import (
     parse_page_sequence,
 )
 
+from epub_fxl_scanner.zoom_canvas import BookProgressBar, ZoomCanvas
+
 config = load_config()
 
 
@@ -269,83 +271,7 @@ class ImageCache(QObject):
         self.thread_pool = None
 
 
-class BookProgressBar(QWidget):
-    clicked = Signal(float)
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-
-        self.position = 0.0
-
-        self.setFixedHeight(4)
-        self.setCursor(
-            Qt.PointingHandCursor
-        )
-
-        self.setStyleSheet(
-            "background: white;"
-        )
-
-    def set_position(self, position):
-        self.position = max(
-            0.0,
-            min(1.0, float(position)),
-        )
-
-        self.update()
-
-    def mousePressEvent(self, event):
-        if (
-            event.button() == Qt.LeftButton
-            and self.width() > 0
-        ):
-            position = (
-                event.position().x()
-                / self.width()
-            )
-
-            self.clicked.emit(
-                max(
-                    0.0,
-                    min(1.0, position),
-                )
-            )
-
-            event.accept()
-            return
-
-        super().mousePressEvent(event)
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-
-        try:
-            painter.fillRect(
-                self.rect(),
-                QColor("white"),
-            )
-
-            width = int(
-                round(
-                    self.width()
-                    * self.position
-                )
-            )
-
-            if width > 0:
-                painter.fillRect(
-                    0,
-                    0,
-                    width,
-                    self.height(),
-                    QColor("black"),
-                )
-
-        finally:
-            painter.end()
-
-
-class BookCanvas(QWidget):
+class BookCanvas(ZoomCanvas):
     def __init__(
         self,
         book_viewer,
@@ -357,21 +283,6 @@ class BookCanvas(QWidget):
 
         self.left_image = None
         self.right_image = None
-
-        self.zoom = 1.0
-        self.pan = QPointF(
-            0.0,
-            0.0,
-        )
-
-        self.dragging = False
-        self.drag_start = QPointF()
-        self.pan_start = QPointF()
-
-        self.setMouseTracking(True)
-        self.setFocusPolicy(
-            Qt.StrongFocus
-        )
 
     def background_color(self):
         if self.book_viewer.is_dark_mode():
@@ -531,87 +442,9 @@ class BookCanvas(QWidget):
 
         self.update()
 
-    def set_zoom(
-        self,
-        zoom,
-        anchor=None,
-    ):
-        if (
-            self.left_image is None
-            and self.right_image is None
-        ):
-            return
-
-        old_zoom = self.zoom
-
-        new_zoom = max(
-            0.01,
-            min(
-                20.0,
-                float(zoom),
-            ),
-        )
-
-        if abs(
-            new_zoom - old_zoom
-        ) < 1e-12:
-            return
-
-        if anchor is None:
-            anchor = QPointF(
-                self.width() / 2.0,
-                self.height() / 2.0,
-            )
-
-        old_base_x, old_base_y = (
-            self._base_origin(
-                old_zoom
-            )
-        )
-
-        world_x = (
-            anchor.x()
-            - old_base_x
-            - self.pan.x()
-        ) / old_zoom
-
-        world_y = (
-            anchor.y()
-            - old_base_y
-            - self.pan.y()
-        ) / old_zoom
-
-        self.zoom = new_zoom
-
-        new_base_x, new_base_y = (
-            self._base_origin(
-                new_zoom
-            )
-        )
-
-        self.pan = QPointF(
-            anchor.x()
-            - new_base_x
-            - world_x * new_zoom,
-
-            anchor.y()
-            - new_base_y
-            - world_y * new_zoom,
-        )
-
-        self.update()
-
-    def zoom_in(self, anchor=None):
-        self.set_zoom(
-            self.zoom * 1.2,
-            anchor,
-        )
-
-    def zoom_out(self, anchor=None):
-        self.set_zoom(
-            self.zoom / 1.2,
-            anchor,
-        )
+    def set_zoom(self, zoom, anchor=None):
+        if self.left_image is not None or self.right_image is not None:
+            super().set_zoom(zoom, anchor)
 
     def _display_image(self, image):
         if image is None:
@@ -800,99 +633,18 @@ class BookCanvas(QWidget):
         finally:
             painter.end()
 
-    def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
-            self.dragging = True
-
-            self.drag_start = (
-                event.position()
-            )
-
-            self.pan_start = QPointF(
-                self.pan
-            )
-
-            self.setCursor(
-                Qt.ClosedHandCursor
-            )
-
-            event.accept()
-            return
-
-        super().mousePressEvent(event)
-
     def mouseMoveEvent(self, event):
-        self.book_viewer.handle_mouse_move(
-            event.position()
-        )
-
-        if self.dragging:
-            delta = (
-                event.position()
-                - self.drag_start
-            )
-
-            self.pan = (
-                self.pan_start
-                + delta
-            )
-
-            self.update()
-
-            event.accept()
-            return
-
+        self.book_viewer.handle_mouse_move(event.position())
         super().mouseMoveEvent(event)
 
-    def mouseReleaseEvent(self, event):
-        if (
-            event.button() == Qt.LeftButton
-            and self.dragging
-        ):
-            self.dragging = False
-            self.unsetCursor()
-
-            event.accept()
-            return
-
-        super().mouseReleaseEvent(event)
-
-    def wheelEvent(self, event):
-        modifiers = event.modifiers()
-
-        if (
-            modifiers
-            & Qt.ControlModifier
-        ):
-            if event.angleDelta().y() > 0:
-                self.zoom_in(
-                    event.position()
-                )
-
-            elif event.angleDelta().y() < 0:
-                self.zoom_out(
-                    event.position()
-                )
-
-            event.accept()
-            return
-
-        if event.angleDelta().y() > 0:
+    def seek(self, step):
+        if step < 0:
             self.book_viewer.previous_spread()
-
-        elif event.angleDelta().y() < 0:
+        else:
             self.book_viewer.next_spread()
 
-        event.accept()
-
-    def mouseDoubleClickEvent(self, event):
-        if event.button() == Qt.LeftButton:
-            self.book_viewer.fit_pages()
-
-            event.accept()
-            return
-
-        super().mouseDoubleClickEvent(event)
+    def reset_view(self):
+        self.book_viewer.fit_pages()
 
 
 class PlaybackSettingsDialog(QDialog):
@@ -2176,7 +1928,6 @@ class BookViewer(QMainWindow):
 
     def keyPressEvent(self, event):
         key = event.key()
-        modifiers = event.modifiers()
 
         if key in (
             Qt.Key_Return,
@@ -2186,30 +1937,7 @@ class BookViewer(QMainWindow):
             event.accept()
             return
 
-        if (
-            key
-            in (
-                Qt.Key_Plus,
-                Qt.Key_Equal,
-            )
-            and modifiers
-            & Qt.ControlModifier
-        ):
-            self.canvas.zoom_in()
-            event.accept()
-            return
-
-        if (
-            key
-            in (
-                Qt.Key_Minus,
-                Qt.Key_Underscore,
-            )
-            and modifiers
-            & Qt.ControlModifier
-        ):
-            self.canvas.zoom_out()
-            event.accept()
+        if self.canvas.handle_zoom_key(event):
             return
 
         if key == Qt.Key_Left:
@@ -2219,16 +1947,6 @@ class BookViewer(QMainWindow):
 
         if key == Qt.Key_Right:
             self.next_spread()
-            event.accept()
-            return
-
-        if key == Qt.Key_Up:
-            self.canvas.zoom_in()
-            event.accept()
-            return
-
-        if key == Qt.Key_Down:
-            self.canvas.zoom_out()
             event.accept()
             return
 

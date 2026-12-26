@@ -165,6 +165,7 @@ def main():
         choices=SCAN_ROTATIONS,
         help="physical edge fed into the scanner first (%(choices)s)",
     )
+    parser.add_argument("--gui", action="store_true", help="show the live scan viewer")
     args = parser.parse_args()
 
     assert args.scanner_name.strip(), "error: empty scanner name"
@@ -194,6 +195,14 @@ def main():
         for key in SCAN_CONFIG_KEYS
         if hasattr(config, key)
     }
+
+    viewer = None
+    if args.gui:
+        from epub_fxl_scanner.scan_viewer import ScanViewer
+        from PySide6.QtWidgets import QApplication
+
+        app = QApplication(sys.argv[:1])
+        viewer = ScanViewer(config.num_pages, config.scan_top_edge)
 
     first_page = args.first_page
     existing_scans = set()
@@ -274,11 +283,9 @@ def main():
         text=True,
         errors="replace",
     )
-    try:
-        with (
-            tqdm(**tqdm_kwargs) as progress,
-            subprocess.Popen(cmd, **popen_kwargs) as proc,
-        ):
+    def read_progress(proc):
+        nonlocal next_page
+        with tqdm(**tqdm_kwargs) as progress:
             for line in proc.stdout:
                 message = line.rstrip("\n")
                 if message == batch_pattern % next_page:
@@ -286,7 +293,14 @@ def main():
                     next_page += 1
                 elif not SCANIMAGE_STATUS.fullmatch(message):
                     progress.write(message, file=sys.stderr)
-            returncode = proc.wait()
+        return proc.wait()
+
+    try:
+        with subprocess.Popen(cmd, **popen_kwargs) as proc:
+            if viewer is None:
+                returncode = read_progress(proc)
+            else:
+                returncode = viewer.monitor(proc, read_progress, existing_scans, batch_pattern, first_page)
         if not args.continue_scan:
             metadata["returncode"] = returncode
     finally:
@@ -313,6 +327,9 @@ def main():
 
     if len(scanned_files) < config.num_pages:
         print(f"todo: continue scanning pages {len(scanned_files) + 1} to {config.num_pages}")
+
+    if viewer is not None and viewer.isVisible():
+        app.exec()
 
 
 if __name__ == "__main__":
