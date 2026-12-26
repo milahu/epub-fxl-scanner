@@ -39,12 +39,6 @@ if dst != Path(".") and dst.exists():
     print(f"error: output exists: {dst}")
     sys.exit(1)
 
-
-# downscale to 300 dpi
-# 600 dpi -> 300 dpi: 90 MB -> 60 MB
-scale = 300 / config.scan_resolution
-
-
 hocr_to_epub_fxl = "hocr-to-epub-fxl"
 
 args = [
@@ -76,7 +70,6 @@ doc_modified = max(
 
 
 args += [
-    "--scale", str(scale),
     "--image-format", config.epub_image_format,
 
     # TODO pass epub_images_directory_path to hocr-to-epub-fxl
