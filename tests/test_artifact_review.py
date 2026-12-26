@@ -117,6 +117,55 @@ class ReviewTest(unittest.TestCase):
             self.assertTrue((path.parent / "trash" / path.name).exists())
         self.assertTrue(c.exists())
 
+    def test_short_pages_share_column(self):
+        for path in self.paths[:3]:
+            cv2.imwrite(str(path), np.full((30, 40, 3), 140, np.uint8))
+        window = Review([run(self.paths[:3])])
+        window.resize(900, 450)
+        window.show()
+        QTest.qWaitForWindowExposed(window)
+        strips = window.strips
+        for _ in range(100):
+            QTest.qWait(10)
+            if len(strips.images) == 3:
+                break
+        self.assertEqual(strips.header, 3 * strips.line_height)
+        self.assertGreater(strips.rows, 90)
+        window.close()
+
+    def test_zoom_labels_and_quit(self):
+        window = Review([run(self.paths[:3])])
+        window.resize(900, 450)
+        window.show()
+        QTest.qWaitForWindowExposed(window)
+        strips = window.strips
+        for _ in range(100):
+            QTest.qWait(10)
+            if len(strips.images) == 3:
+                break
+        view = strips.viewport().grab().toImage()
+        def has_label(column):
+            return any(view.pixelColor(x, y).name() != "#25282c"
+                       for x in range(column * strips.pitch, (column + 1) * strips.pitch)
+                       for y in range(strips.header))
+        self.assertTrue(has_label(0))
+        self.assertFalse(has_label(1))
+        self.assertTrue(has_label(1500 // strips.rows))
+        QTest.keyClick(strips, Qt.Key_Plus, Qt.ControlModifier)
+        self.assertEqual(strips.zoom, 2)
+        wheel = QWheelEvent(QPointF(), QPointF(), QPoint(), QPoint(0, 120),
+                            Qt.NoButton, Qt.ControlModifier, Qt.ScrollUpdate, False)
+        QApplication.sendEvent(strips.viewport(), wheel)
+        self.assertEqual(strips.zoom, 4)
+        view = strips.viewport().grab().toImage()
+        x = (strips.pitch - 21 * 4) // 2 + 40
+        self.assertEqual([view.pixelColor(x + i, strips.header).name() for i in range(5)],
+                         ["#fffffe"] * 4 + ["#ffffff"])
+        QTest.keyClick(strips, Qt.Key_Minus, Qt.ControlModifier)
+        self.assertEqual(strips.zoom, 2)
+        QTest.keyClick(strips, Qt.Key_Q, Qt.ControlModifier)
+        self.assertFalse(window.isVisible())
+
     def test_conflict(self):
         a, b = self.paths[:2]
         target = b.parent / "trash" / b.name

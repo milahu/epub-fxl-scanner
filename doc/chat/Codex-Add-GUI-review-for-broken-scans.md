@@ -842,3 +842,210 @@ Compression requires every pixel in the strip to be exactly white (`#FFFFFF`), p
 Small gutter markers indicate page boundaries. Hovering over a strip reveals its filename.
 
 All four automated tests passed, including pixel-level checks across page boundaries.
+
+> nice.
+>
+> but i do not like how the page numbers are repeated like "11 11 11 13 13 13 15 15 15". instead, only the start of a new page should be marked with its page number.
+>
+> another nitpick: it should be possible to kill the app by entering Ctrl+C in the terminal (we should install a signal handler to kill the Qt app). also the hotkey Ctrl+Q (in the GUI) should quit the app
+>
+> please add a zoom function, so i can use Ctrl+mousewheel or Ctrl+Plus or Ctrl+Minus to zoom in/out. the zoom steps should be rather large like 100% -> 200% -> 400%
+
+<details><summary>4 previous messages</summary>
+
+> I’ll put each page number beside its start, add doubling and halving zoom steps, and wire up both quit shortcuts. I’ll also test Ctrl+C against a running Qt process.
+>
+> <details><summary>Ran 3 commands</summary>
+>
+> - Ran `cat src/epub_fxl_scanner/artifact_review.py; grep -nE 'pitch|header|rows|view|wheel' tests/test_artifact_review.py; grep -nE 'SIGINT|signal\.' bin/040*py src/epub_fxl_scanner/scan_viewer.py`
+> - Ran `python - <<'PY'
+> p='src/epub_fxl_scanner/artifact_review.py'
+> s=open(p).read().replace('import os\n','import os\nimport signal\n')
+> s=s.replace('        self.pitch = 32','''        self.pitch = 32
+>         self.zoom = 1
+>         self.zoom_label = QLabel("100%")
+>         self.wheel_remainder = 0
+>         for key in ("Ctrl++", "Ctrl+=", "Ctrl+Shift++"):
+>             QShortcut(key, self, activated=lambda: self.change_zoom(1))
+>         QShortcut("Ctrl+-", self, activated=lambda: self.change_zoom(-1))''')
+> a=s.index('        self.pitch = max(max')
+> b=s.index('        self.progress.setText',a)
+> s=s[:a]+'''        self.strip_width = max(right - left + 20 for _, (_, left, right) in self.columns)
+>         self.label_width = max(self.fontMetrics().horizontalAdvance(label)
+>                                for _, (label, _, _) in self.columns)
+> '''+s[b:]
+> s=s.replace('    def update_ranges(self):\n        self.rows = max(1, self.viewport().height() - self.header)','''    def row_at(self, x, y):
+>         column = (x + self.horizontalScrollBar().value()) // self.pitch
+>         return column * self.rows + int(max(0, y - self.header) / self.zoom)
+>
+>     def change_zoom(self, steps, anchor=None):
+>         zoom = min(8, max(0.5, self.zoom * 2 ** steps))
+>         if zoom == self.zoom:
+>             return
+>         if anchor is None:
+>             anchor = self.viewport().rect().topLeft()
+>         row = min(self.row_at(anchor.x(), anchor.y()), max(0, self.total_rows - 1))
+>         self.zoom = zoom
+>         self.zoom_label.setText(f"{zoom:.0%}")
+>         self.update_ranges()
+>         self.horizontalScrollBar().setValue(row // self.rows * self.pitch - anchor.x())
+>         self.viewport().update()
+>
+>     def update_ranges(self):
+>         if not self.columns:
+>             return
+>         self.pitch = max(self.label_width, round(self.strip_width * self.zoom)) + 4
+>         self.rows = max(1, int((self.viewport().height() - self.header) / self.zoom))''')
+> s=s.replace('        x = int(event.position().x()) + self.horizontalScrollBar().value()\n        row = x // self.pitch * self.rows + max(0, int(event.position().y()) - self.header)','        row = self.row_at(int(event.position().x()), int(event.position().y()))')
+> s=s.replace('                    y = self.header + offset\n                    if offset == 0:', '''                    y = self.header + round(offset * self.zoom)
+>                     bottom = self.header + round((offset + rows) * self.zoom)
+>                     if source == 0:''').replace('                    if source == 0:\n                        # Mark','                        # Mark')
+> s=s.replace('min(rows, 8)', 'min(bottom - y, 8)').replace('QRect(x, y, self.pitch, rows)', 'QRect(x, y, self.pitch, bottom - y)')
+> s=s.replace('''                        painter.drawImage(x + (self.pitch - image.width()) // 2, y,
+>                                           image, 0, source, image.width(), rows)''','''                        width = round(image.width() * self.zoom)
+>                         target = QRect(x + (self.pitch - width) // 2, y, width, bottom - y)
+>                         painter.drawImage(target, image, QRect(0, source, image.width(), rows))''')
+> s=s.replace('        distance = pixels.x()', '''        if event.modifiers() & Qt.ControlModifier:
+>             self.wheel_remainder += delta.y() or delta.x()
+>             steps = int(self.wheel_remainder / 120)
+>             self.wheel_remainder -= steps * 120
+>             if steps:
+>                 self.change_zoom(steps, event.position().toPoint())
+>             event.accept()
+>             return
+>         distance = pixels.x()''')
+> s=s.replace('        self.runs = runs','        QShortcut("Ctrl+Q", self, activated=self.close)\n        self.runs = runs').replace('        heading.addWidget(self.strips.progress)','        heading.addWidget(self.strips.progress)\n        heading.addWidget(self.strips.zoom_label)').replace('Scroll horizontally with wheel or PgUp / PgDown','Scroll with wheel or PgUp / PgDown     Zoom with Ctrl+wheel or Ctrl+±')
+> s=s.replace('    app.exec()','''    # Let Python dispatch SIGINT even while Qt is idle in its native event loop.
+>     heartbeat = QTimer()
+>     heartbeat.timeout.connect(lambda: None)
+>     heartbeat.start(100)
+>     previous = signal.signal(signal.SIGINT, lambda *_: app.exit(130))
+>     try:
+>         status = app.exec()
+>     finally:
+>         signal.signal(signal.SIGINT, previous)
+>     if status:
+>         raise SystemExit(status)''')
+> open(p,'w').write(s)
+> PY
+> /nix/store/qpsz97jh32lswv6xfsbm8irvkz2q8l5c-python3-3.14.10-env/bin/python -m unittest discover -s tests -p test_artifact_review.py -v`
+> - Ran `python - <<'PY'
+> p='tests/test_artifact_review.py'
+> s=open(p).read().replace('    def test_conflict(self):','''    def test_zoom_labels_and_quit(self):
+>         window = Review([run(self.paths[:3])])
+>         window.resize(900, 450)
+>         window.show()
+>         QTest.qWaitForWindowExposed(window)
+>         strips = window.strips
+>         for _ in range(100):
+>             QTest.qWait(10)
+>             if len(strips.images) == 3:
+>                 break
+>         view = strips.viewport().grab().toImage()
+>         def has_label(column):
+>             return any(view.pixelColor(x, y).name() != "#25282c"
+>                        for x in range(column * strips.pitch, (column + 1) * strips.pitch)
+>                        for y in range(strips.header))
+>         self.assertTrue(has_label(0))
+>         self.assertFalse(has_label(1))
+>         self.assertTrue(has_label(1500 // strips.rows))
+>         QTest.keyClick(strips, Qt.Key_Plus, Qt.ControlModifier)
+>         self.assertEqual(strips.zoom, 2)
+>         wheel = QWheelEvent(QPointF(), QPointF(), QPoint(), QPoint(0, 120),
+>                             Qt.NoButton, Qt.ControlModifier, Qt.ScrollUpdate, False)
+>         QApplication.sendEvent(strips.viewport(), wheel)
+>         self.assertEqual(strips.zoom, 4)
+>         view = strips.viewport().grab().toImage()
+>         x = (strips.pitch - 21 * 4) // 2 + 40
+>         self.assertEqual([view.pixelColor(x + i, strips.header).name() for i in range(5)],
+>                          ["#fffffe"] * 4 + ["#ffffff"])
+>         QTest.keyClick(strips, Qt.Key_Minus, Qt.ControlModifier)
+>         self.assertEqual(strips.zoom, 2)
+>         QTest.keyClick(strips, Qt.Key_Q, Qt.ControlModifier)
+>         self.assertFalse(window.isVisible())
+>
+>     def test_conflict(self):''')
+> open(p,'w').write(s)
+> PY
+> /nix/store/qpsz97jh32lswv6xfsbm8irvkz2q8l5c-python3-3.14.10-env/bin/python -m unittest discover -s tests -p test_artifact_review.py -v
+> QT_QPA_PLATFORM=offscreen PYTHONPATH=src:tests timeout 5 /nix/store/qpsz97jh32lswv6xfsbm8irvkz2q8l5c-python3-3.14.10-env/bin/python - <<'PY'
+> import os, signal, threading
+> from test_artifact_review import run
+> from pathlib import Path
+> from epub_fxl_scanner.artifact_review import review
+> threading.Timer(.5, lambda: os.kill(os.getpid(),signal.SIGINT)).start()
+> review([run([Path('001.tiff')])])
+> PY
+> echo "exit status $?"`
+>
+> </details>
+>
+> The zoom and quit tests passed, including a real SIGINT sent while Qt was idle. I also found that the strip loader could keep reading files after the window closed. I’ll stop it on close and check that labels stay readable when several short pages start in one column.
+>
+> <details><summary>Ran 3 commands</summary>
+>
+> - Ran `sed -n '95,190p;285,325p' src/epub_fxl_scanner/artifact_review.py; git diff --stat`
+> - Ran `python - <<'PY'
+> p='src/epub_fxl_scanner/artifact_review.py'
+> s=open(p).read().replace('import os\n','from collections import Counter\nimport os\n').replace('        self.header = self.fontMetrics().height() + 12','        self.line_height = self.fontMetrics().height() + 4\n        self.header = self.line_height')
+> s=s.replace('        self.rows = max(1, int((self.viewport().height() - self.header) / self.zoom))','''        # Short strips can start in the same column. Stack their labels in order.
+>         self.header = self.line_height
+>         while True:
+>             self.rows = max(1, int((self.viewport().height() - self.header) / self.zoom))
+>             starts = Counter(start // self.rows for start, image in self.images
+>                              if image is None or not image.isNull())
+>             needed = max(starts.values(), default=1) * self.line_height
+>             if needed <= self.header or self.rows == 1:
+>                 break
+>             self.header = needed''')
+> s=s.replace('else self.header\n','else self.line_height\n').replace('        scroll = self.horizontalScrollBar().value()','        scroll = self.horizontalScrollBar().value()\n        labels = Counter()').replace('                        painter.drawText(QRect(x, 0, self.pitch, self.header), Qt.AlignCenter, label)','''                        top = labels[column] * self.line_height
+>                         labels[column] += 1
+>                         painter.drawText(QRect(x, top, self.pitch, self.line_height),
+>                                          Qt.AlignCenter, label)''').replace('            event.ignore()\n','            event.ignore()\n        else:\n            self.strips.loader.stop()\n')
+> open(p,'w').write(s)
+> PY
+> /nix/store/qpsz97jh32lswv6xfsbm8irvkz2q8l5c-python3-3.14.10-env/bin/python -m unittest discover -s tests -p test_artifact_review.py -v; git diff --check`
+> - Ran `sed -i 's/self.header = needed/self.header += self.line_height/' src/epub_fxl_scanner/artifact_review.py
+> python - <<'PY'
+> p='tests/test_artifact_review.py'
+> s=open(p).read().replace('    def test_zoom_labels_and_quit(self):','''    def test_short_pages_share_column(self):
+>         for path in self.paths[:3]:
+>             cv2.imwrite(str(path), np.full((30, 40, 3), 140, np.uint8))
+>         window = Review([run(self.paths[:3])])
+>         window.resize(900, 450)
+>         window.show()
+>         QTest.qWaitForWindowExposed(window)
+>         strips = window.strips
+>         for _ in range(100):
+>             QTest.qWait(10)
+>             if len(strips.images) == 3:
+>                 break
+>         self.assertEqual(strips.header, 3 * strips.line_height)
+>         self.assertGreater(strips.rows, 90)
+>         window.close()
+>
+>     def test_zoom_labels_and_quit(self):''')
+> open(p,'w').write(s)
+> PY
+> /nix/store/qpsz97jh32lswv6xfsbm8irvkz2q8l5c-python3-3.14.10-env/bin/python -m unittest discover -s tests -p test_artifact_review.py; git diff --check`
+>
+> </details>
+</details>
+
+Implemented all three changes.
+
+- **Page numbers** appear only where a new page starts.
+- **Ctrl+C** in the terminal immediately terminates the GUI.
+- **Ctrl+Q** closes the GUI, with a confirmation if broken scans are pending.
+
+### Zoom controls
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl` + mouse wheel | Zoom in/out |
+| `Ctrl` + `+` | Zoom in |
+| `Ctrl` + `−` | Zoom out |
+
+Zoom levels are **50% → 100% → 200% → 400% → 800%**. The layout automatically reflows at each zoom level, preserving horizontal-only scrolling.
+
+All six automated tests passed. I also verified that sending SIGINT to the running Qt application terminates it with exit status 130.
