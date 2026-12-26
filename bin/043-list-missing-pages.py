@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import os
+import re
 import sys
 import argparse
 from pathlib import Path
@@ -12,51 +13,50 @@ sys.path.insert(0, f"{os.path.dirname(os.path.dirname(__file__))}/src")
 sys.path.insert(0, f"{os.getcwd()}/src")
 
 from epub_fxl_scanner.shared import (
+    filename_of_page,
     load_config,
     compress_paths,
 )
 
-src = Path("040-scan-pages")
-
 
 def main():
-    global src
-
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "src",
         nargs="?",
         type=Path,
-        default=src,
-        help=f"source directory (default: {src})",
+        help="source directory (default: all timestamped 040-scan-pages directories)",
     )
     args = parser.parse_args()
 
+    if args.src is not None:
+        if not args.src.is_dir():
+            parser.error(f"not a directory: {args.src}")
+        sources = [args.src]
+    else:
+        pattern = re.compile(r"040-scan-pages\.\d{8}T\d{6}Z[+-]\d{4}")
+        sources = [
+            path for path in Path.cwd().iterdir()
+            if pattern.fullmatch(path.name) and path.is_dir()
+        ]
+
     config = load_config()
-    src = args.src
-
-    if not src.is_dir():
-        parser.error(f"not a directory: {src}")
-
-    # Keep this in sync with the scan-images script.
-    max_num_pages = int(max(
-        config.num_pages + 100,
-        config.num_pages * 1.2,
-    ))
-    page_num_width = len(str(max_num_pages))
-    page_num_fmt = f"%0{page_num_width}d"
-
-    expected = [
-        src / f"{page_num_fmt % page_num}.{config.scan_format}"
-        for page_num in range(1, config.num_pages + 1)
-    ]
-
-    missing = [path for path in expected if not path.exists()]
+    present = {
+        path.name
+        for source in sources
+        for path in source.iterdir()
+        if path.is_file()
+    }
+    missing = []
+    for page_num in range(1, config.num_pages + 1):
+        name = filename_of_page(page_num, config)
+        if name not in present:
+            missing.append(args.src / name if args.src is not None else Path(name))
 
     if not missing:
         print(
             f"all {config.num_pages} expected files are present "
-            f"in {src}"
+            f"in {args.src or 'the scan directories'}"
         )
         return
 
