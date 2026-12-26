@@ -166,6 +166,51 @@ class ReviewTest(unittest.TestCase):
         QTest.keyClick(strips, Qt.Key_Q, Qt.ControlModifier)
         self.assertFalse(window.isVisible())
 
+    def test_pan_and_autoscroll(self):
+        window = Review([run(self.paths), run(self.paths[:2])])
+        window.resize(900, 450)
+        window.show()
+        QTest.qWaitForWindowExposed(window)
+        self.addCleanup(window.close)
+        strips = window.strips
+        bar = strips.horizontalScrollBar()
+        for _ in range(100):
+            QTest.qWait(10)
+            if len(strips.images) == len(self.paths):
+                break
+        QTest.keyClick(strips, Qt.Key_Space)
+        QTest.qWait(100)
+        self.assertGreater(bar.value(), 0)
+        QTest.keyClick(strips, Qt.Key_Space)
+        paused = bar.value()
+        QTest.qWait(60)
+        self.assertEqual(bar.value(), paused)
+        QTest.keyClick(strips, Qt.Key_Space)
+        self.assertEqual(bar.value(), paused)
+        view = strips.viewport()
+        QTest.mousePress(view, Qt.LeftButton, pos=QPoint(300, 100))
+        QTest.mouseMove(view, QPoint(200, 125))
+        QTest.mouseRelease(view, Qt.LeftButton, pos=QPoint(200, 125))
+        self.assertEqual(bar.value(), paused + 100)
+        self.assertFalse(strips.autoscroll.isActive())
+        bar.setValue(bar.maximum() - 1)
+        strips.play_button.click()
+        QTest.qWait(80)
+        self.assertEqual(bar.value(), bar.maximum())
+        self.assertFalse(strips.autoscroll.isActive())
+        QTest.keyClick(strips, Qt.Key_Space)
+        self.assertEqual(bar.value(), 0)
+        self.assertTrue(strips.autoscroll.isActive())
+        QTest.keyClick(strips, Qt.Key_Right)
+        self.assertFalse(strips.autoscroll.isActive())
+        # A temporary right edge during loading must not stop playback.
+        self.assertEqual(len(strips.images), 0)
+        QTest.keyClick(strips, Qt.Key_Space)
+        strips.advance_scroll()
+        self.assertTrue(strips.autoscroll.isActive())
+        QTest.qWait(100)
+        self.assertFalse(strips.autoscroll.isActive())
+
     def test_conflict(self):
         a, b = self.paths[:2]
         target = b.parent / "trash" / b.name

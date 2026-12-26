@@ -1049,3 +1049,148 @@ Implemented all three changes.
 Zoom levels are **50% → 100% → 200% → 400% → 800%**. The layout automatically reflows at each zoom level, preserving horizontal-only scrolling.
 
 All six automated tests passed. I also verified that sending SIGINT to the running Qt application terminates it with exit status 130.
+
+> nice.
+>
+> as an alternative to scrolling (horizontally), i also want to "click and drag/pan" the strips view.
+>
+> also, hitting the space-bar should start/pause an "autoscroll" of the strips view, like in a video player. the autoscroll should scroll to the end of the strips view and then stop. when the strips view is scrolled to the end, hitting the space-bar restarts the autoscroll of the strips view.
+
+<details><summary>2 previous messages</summary>
+
+> I’ll add left-button drag-to-pan and Space to play or pause. I’ll also check that playback waits for strips still loading and restarts from the left after reaching the end.
+>
+> <details><summary>Ran 4 commands</summary>
+>
+> - Ran `grep -nE 'def |loader|scroll|Scroll|Shortcut|progress' src/epub_fxl_scanner/artifact_review.py; head -23 tests/test_artifact_review.py; git status --short | grep artifact`
+> - Ran `git diff src/epub_fxl_scanner/artifact_review.py | head -80; sed -n '53,96p;229,267p' src/epub_fxl_scanner/artifact_review.py`
+> - Ran `python - <<'PY'
+> p='src/epub_fxl_scanner/artifact_review.py'
+> s=open(p).read().replace('        self.setMouseTracking(True)','''        self.setMouseTracking(True)
+>         self.drag_origin = None
+>         self.viewport().setCursor(Qt.OpenHandCursor)
+>         self.autoscroll = QTimer(self)
+>         self.autoscroll.setInterval(20)
+>         self.autoscroll.timeout.connect(self.advance_scroll)
+>         self.play_button = QPushButton("Play (Space)")
+>         self.play_button.clicked.connect(self.toggle_scroll)
+>         QShortcut("Space", self, activated=self.toggle_scroll).setAutoRepeat(False)
+>         self.horizontalScrollBar().sliderPressed.connect(self.pause_scroll)''').replace('    def set_run(self, run):','''    def pause_scroll(self):
+>         self.autoscroll.stop()
+>         self.play_button.setText("Play (Space)")
+>
+>     def toggle_scroll(self):
+>         if self.autoscroll.isActive():
+>             self.pause_scroll()
+>             return
+>         bar = self.horizontalScrollBar()
+>         if bar.value() == bar.maximum() and len(self.images) == len(self.columns):
+>             if not bar.maximum():
+>                 return
+>             bar.setValue(0)
+>         self.play_button.setText("Pause (Space)")
+>         self.autoscroll.start()
+>
+>     def advance_scroll(self):
+>         bar = self.horizontalScrollBar()
+>         bar.setValue(bar.value() + 2)
+>         # The right edge can still grow while strips are being decoded.
+>         if bar.value() == bar.maximum() and len(self.images) == len(self.columns):
+>             self.pause_scroll()
+>
+>     def set_run(self, run):
+>         self.pause_scroll()''').replace('    def scroll_screen(self, direction):','    def scroll_screen(self, direction):\n        self.pause_scroll()').replace('    def mouseMoveEvent(self, event):','''    def mousePressEvent(self, event):
+>         if event.button() == Qt.LeftButton:
+>             self.pause_scroll()
+>             self.drag_origin = self.horizontalScrollBar().value() + event.position().x()
+>             self.viewport().setCursor(Qt.ClosedHandCursor)
+>             event.accept()
+>         else:
+>             super().mousePressEvent(event)
+>
+>     def mouseReleaseEvent(self, event):
+>         if event.button() == Qt.LeftButton:
+>             self.drag_origin = None
+>             self.viewport().setCursor(Qt.OpenHandCursor)
+>             event.accept()
+>         else:
+>             super().mouseReleaseEvent(event)
+>
+>     def mouseMoveEvent(self, event):
+>         if self.drag_origin is not None:
+>             self.horizontalScrollBar().setValue(round(self.drag_origin - event.position().x()))
+>             event.accept()
+>             return''').replace('        distance = pixels.x()', '        self.pause_scroll()\n        distance = pixels.x()').replace('        heading.addWidget(self.strips.zoom_label)','        heading.addWidget(self.strips.zoom_label)\n        heading.addWidget(self.strips.play_button)').replace('Scroll with wheel or PgUp / PgDown','Drag, wheel or PgUp / PgDown').replace('            self.strips.loader.stop()', '            self.strips.pause_scroll()\n            self.strips.loader.stop()')
+> open(p,'w').write(s)
+> p='tests/test_artifact_review.py'
+> s=open(p).read().replace('    def test_conflict(self):','''    def test_pan_and_autoscroll(self):
+>         window = Review([run(self.paths), run(self.paths[:2])])
+>         window.resize(900, 450)
+>         window.show()
+>         QTest.qWaitForWindowExposed(window)
+>         self.addCleanup(window.close)
+>         strips = window.strips
+>         bar = strips.horizontalScrollBar()
+>         for _ in range(100):
+>             QTest.qWait(10)
+>             if len(strips.images) == len(self.paths):
+>                 break
+>         QTest.keyClick(strips, Qt.Key_Space)
+>         QTest.qWait(100)
+>         self.assertGreater(bar.value(), 0)
+>         QTest.keyClick(strips, Qt.Key_Space)
+>         paused = bar.value()
+>         QTest.qWait(60)
+>         self.assertEqual(bar.value(), paused)
+>         QTest.keyClick(strips, Qt.Key_Space)
+>         self.assertEqual(bar.value(), paused)
+>         view = strips.viewport()
+>         QTest.mousePress(view, Qt.LeftButton, pos=QPoint(300, 100))
+>         QTest.mouseMove(view, QPoint(200, 125))
+>         QTest.mouseRelease(view, Qt.LeftButton, pos=QPoint(200, 125))
+>         self.assertEqual(bar.value(), paused + 100)
+>         self.assertFalse(strips.autoscroll.isActive())
+>         bar.setValue(bar.maximum() - 1)
+>         strips.play_button.click()
+>         QTest.qWait(80)
+>         self.assertEqual(bar.value(), bar.maximum())
+>         self.assertFalse(strips.autoscroll.isActive())
+>         QTest.keyClick(strips, Qt.Key_Space)
+>         self.assertEqual(bar.value(), 0)
+>         self.assertTrue(strips.autoscroll.isActive())
+>         QTest.keyClick(strips, Qt.Key_Right)
+>         self.assertFalse(strips.autoscroll.isActive())
+>
+>     def test_conflict(self):''')
+> open(p,'w').write(s)
+> PY
+> /nix/store/qpsz97jh32lswv6xfsbm8irvkz2q8l5c-python3-3.14.10-env/bin/python -m unittest discover -s tests -p test_artifact_review.py -v; git diff --check`
+> - Ran `python - <<'PY'
+> p='tests/test_artifact_review.py'
+> s=open(p).read().replace('        self.assertFalse(strips.autoscroll.isActive())\n\n    def test_conflict', '''        self.assertFalse(strips.autoscroll.isActive())
+>         # A temporary right edge during loading must not stop playback.
+>         self.assertEqual(len(strips.images), 0)
+>         QTest.keyClick(strips, Qt.Key_Space)
+>         strips.advance_scroll()
+>         self.assertTrue(strips.autoscroll.isActive())
+>         QTest.qWait(100)
+>         self.assertFalse(strips.autoscroll.isActive())
+>
+>     def test_conflict''')
+> open(p,'w').write(s)
+> PY
+> /nix/store/qpsz97jh32lswv6xfsbm8irvkz2q8l5c-python3-3.14.10-env/bin/python -m unittest discover -s tests -p test_artifact_review.py; git diff --check`
+>
+> </details>
+</details>
+
+Implemented both features.
+
+- **Left-click and drag** to pan horizontally, with a grabbing-hand cursor.
+- **Space** to start, pause, or resume autoscrolling.
+- Autoscroll stops at the end. Pressing Space again restarts from the beginning.
+- Manual scrolling, dragging, or changing runs pauses playback.
+
+I also added a clickable **Play/Pause** button and chose a default scrolling speed of 100 pixels per second.
+
+All seven automated tests passed.
