@@ -19,10 +19,10 @@ def page_columns(run):
         path = Path(d["filename"])
         left, right = int(d["x_start"]), int(d["x_end"]) + 1
         if path in columns:
-            _, start, end = columns[path]
+            _, start, end, _ = columns[path]
             left, right = min(left, start), max(right, end)
         label = str(d["page_num"]) + ("*" if d["recovered"] else "")
-        columns[path] = label, left, right
+        columns[path] = label, left, right, d["page_height"]
     return columns
 
 
@@ -36,13 +36,16 @@ def read_strip(path, left, right):
 
 
 class Strips(QAbstractScrollArea):
-    """Keep page numbers visible while panning through full-resolution scans."""
+    """Wrap each full-resolution strip down the viewport and then to the right."""
 
     def __init__(self):
         super().__init__()
         self.columns = []
         self.images = {}
-        self.pitch = 48
+        self.groups = []
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        for key, direction in (("PgUp", -1), ("PgDown", 1)):
+            QShortcut(key, self, activated=lambda step=direction: self.scroll_screen(step))
         self.header = self.fontMetrics().height() + 12
         self.loader = QTimer(self)
         self.loader.setSingleShot(True)
@@ -51,41 +54,48 @@ class Strips(QAbstractScrollArea):
     def set_run(self, run):
         self.columns = list(page_columns(run).items())
         self.images.clear()
-        self.pitch = max(max(self.fontMetrics().horizontalAdvance(label) + 12,
-                             right - left + 28)
-                         for _, (label, left, right) in self.columns)
-        self.horizontalScrollBar().setSingleStep(self.pitch)
-        self.verticalScrollBar().setSingleStep(80)
-        for bar in (self.horizontalScrollBar(), self.verticalScrollBar()):
-            bar.setValue(0)
+        self.horizontalScrollBar().setValue(0)
         self.update_ranges()
         self.viewport().update()
 
+    def scroll_screen(self, direction):
+        bar = self.horizontalScrollBar()
+        bar.setValue(bar.value() + direction * bar.pageStep())
+
     def update_ranges(self):
-        height = max((image.height() for image in self.images.values()), default=0)
-        for bar, size, visible in (
-            (self.horizontalScrollBar(), len(self.columns) * self.pitch, self.viewport().width()),
-            (self.verticalScrollBar(), height, self.viewport().height() - self.header),
-        ):
-            bar.setPageStep(max(1, visible))
-            bar.setRange(0, max(0, size - visible))
+        # Detection already read the page dimensions. Reserve the exact space
+        # before decoding visible strips so the scrollbar stays stable.
+        self.rows = max(1, self.viewport().height() - self.header)
+        self.groups = []
+        x = 0
+        for _, (label, left, right, height) in self.columns:
+            count = (height + self.rows - 1) // self.rows
+            pitch = right - left + 20 + 3
+            width = max(count * pitch, self.fontMetrics().horizontalAdvance(label)) + 12
+            self.groups.append((x, width, count, pitch))
+            x += width
+        bar = self.horizontalScrollBar()
+        bar.setSingleStep(72)
+        bar.setPageStep(self.viewport().width())
+        bar.setRange(0, max(0, x - self.viewport().width()))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.update_ranges()
 
     def visible_columns(self):
-        x = self.horizontalScrollBar().value()
-        end = (x + self.viewport().width() + self.pitch - 1) // self.pitch
-        return range(x // self.pitch, min(end, len(self.columns)))
+        start = self.horizontalScrollBar().value()
+        for i, (x, width, _, _) in enumerate(self.groups):
+            if x >= start + self.viewport().width():
+                break
+            if x + width > start:
+                yield i
 
     def load_next(self):
-        # Decode only visible pages, retaining just the strips between repaints.
         for i in self.visible_columns():
             if i not in self.images:
-                path, (_, left, right) = self.columns[i]
+                path, (_, left, right, _) = self.columns[i]
                 self.images[i] = read_strip(path, left, right)
-                self.update_ranges()
                 self.viewport().update()
                 break
 
@@ -93,29 +103,32 @@ class Strips(QAbstractScrollArea):
         painter = QPainter(self.viewport())
         painter.fillRect(self.viewport().rect(), QColor("#25282c"))
         for i in self.visible_columns():
-            x = i * self.pitch - self.horizontalScrollBar().value()
+            x, width, count, pitch = self.groups[i]
+            x -= self.horizontalScrollBar().value()
             label = self.columns[i][1][0]
             painter.setPen(QColor("#ffce78" if label.endswith("*") else "#ffffff"))
-            painter.drawText(QRect(x, 0, self.pitch, self.header), Qt.AlignCenter, label)
+            painter.drawText(QRect(x, 0, width, self.header), Qt.AlignCenter, label)
             image = self.images.get(i)
             if image is None:
                 self.loader.start(0)
             elif image.isNull():
                 painter.drawText(x + 4, self.header + 20, "Error")
             else:
-                painter.save()
-                painter.setClipRect(0, self.header, self.viewport().width(), self.viewport().height())
-                painter.drawImage(x + (self.pitch - image.width()) // 2,
-                                  self.header - self.verticalScrollBar().value(), image)
-                painter.restore()
+                x += (width - (count - 1) * pitch - image.width()) // 2
+                for part in range(count):
+                    y = part * self.rows
+                    rows = min(self.rows, image.height() - y)
+                    painter.drawImage(x + part * pitch, self.header, image,
+                                      0, y, image.width(), rows)
 
     def wheelEvent(self, event):
+        bar = self.horizontalScrollBar()
+        pixels = event.pixelDelta()
         delta = event.angleDelta()
-        horizontal = self.horizontalScrollBar()
-        across = horizontal.maximum() and not (event.modifiers() & Qt.ShiftModifier)
-        bar = horizontal if across else self.verticalScrollBar()
-        amount = delta.x() or delta.y()
-        bar.setValue(bar.value() - round(amount * bar.singleStep() / 120))
+        distance = pixels.x() or pixels.y() or round(
+            (delta.x() or delta.y()) * bar.singleStep() / 120
+        )
+        bar.setValue(bar.value() - distance)
         event.accept()
 
 
@@ -148,22 +161,23 @@ class Review(QWidget):
         layout.addWidget(self.info)
         layout.addWidget(self.strips)
         layout.addWidget(QLabel(
-            "* Weak match     Wheel / ← → across pages     Shift+wheel / ↑ ↓ vertically     PgUp / PgDown by screen"
+            "* Weak match     Read down, then right     Scroll horizontally with wheel or PgUp / PgDown"
         ))
         buttons = QHBoxLayout()
         layout.addLayout(buttons)
         for label, key, action in (
-            ("Previous", "P", lambda: self.show_run(self.index - 1)),
-            ("Next", "N", lambda: self.show_run(self.index + 1)),
-            ("Good", "G", lambda: self.classify("Good")),
-            ("Broken", "B", lambda: self.classify("Broken")),
-            ("Clear", "U", lambda: self.classify("Unreviewed")),
+            ("Previous", "Left", lambda: self.show_run(self.index - 1)),
+            ("Next", "Right", lambda: self.show_run(self.index + 1)),
+            ("Good", "Up", lambda: self.classify("Good")),
+            ("Broken", "Down", lambda: self.classify("Broken")),
+            ("Clear", "Backspace", lambda: self.classify("Unreviewed")),
             ("Apply & close", "Ctrl+Return", self.apply),
         ):
             button = QPushButton(f"{label.replace('&', '&&')} ({key})")
             button.clicked.connect(action)
             buttons.addWidget(button)
-            QShortcut(key, self, activated=action)
+            shortcut = QShortcut(key, self, activated=action)
+            shortcut.setAutoRepeat(key in ("Left", "Right"))
         self.summary = QLabel()
         layout.addWidget(self.summary)
         self.show_run(0)

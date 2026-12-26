@@ -459,3 +459,190 @@ Classification automatically advances to the next unreviewed run. **File moves a
 Without `--gui`, the existing workflow remains unchanged.
 
 All three new automated tests passed using synthetic TIFFs and an offscreen GUI. I haven't tested the viewer interactively with real scans yet. The detection algorithm remains unchanged, including its limitations with short artifacts.
+
+> nice!
+>
+> what i do not like is the vertical scrolling of the page height. i do like how the page images are rendered with 100% zoom, but the "overflow height" should not make the user have to scroll to see the full page height... instead, the "overflow height" should wrap horizontally, so the whole artifact line "flows" like text, but instead of "left to right, top to bottom" (as with LTR text flow), the artifact lines should "flow" "top to bottom, left to right" (i hope you know what i mean). so the only scrolling here should be horizontal scrolling, so the user can inspect the full artifact run with only one scroll (from left to right).
+>
+> the hotkeys should be simpler. lets just use the arrow keys:
+>
+> - arrow left = previous
+> - arrow right = next
+> - arrow up = good ("thumb up")
+> - arrow down = bad ("thumb down")
+> - backspace (?) = clear
+>
+> your hotkey "Ctrl+Return" for "apply and close" is good
+
+<details><summary>4 previous messages</summary>
+
+> I’ll wrap each strip into screen-height columns, keep the columns for each page together, and switch to your arrow-key controls. I’ll use the wheel and scrollbar for horizontal scrolling and keep a keyboard option for it too.
+>
+> <details><summary>Explored 2 files, ran 4 commands</summary>
+>
+> <details><summary>Explored 2 files</summary>
+>
+> - Read `./src/epub_fxl_scanner/artifact_review.py`
+> - Read `./tests/test_artifact_review.py`
+>
+> </details>
+>
+> - Ran `grep -n 'detect_page(\|detect_vertical_lines(\|make_detection(\|json.dump' bin/042*py; git status --short | grep -E 'artifact_review|042-find-broken-scans.py$'`
+>
+> - Ran `sed -n '113,173p;320,345p' bin/042*py; ls tests | grep artifact; grep -n 'artifact_review' bin/042*py`
+>
+> - Ran `sed -n '55,94p' bin/042*py; head -35 tests/test_artifact_review.py; ls tests | grep broken`
+>
+> - Ran `python - <<'PY'
+> p='bin/042-find-broken-scans.py'
+> s=open(p).read().replace('    return detect_vertical_lines(image, threshold)','''    detections = detect_vertical_lines(image, threshold)
+>     for detection in detections:
+>         detection["page_height"] = image.shape[0]
+>     return detections''')
+> open(p,'w').write(s)
+> p='src/epub_fxl_scanner/artifact_review.py'
+> s=open(p).read().replace('_, start, end = columns[path]','_, start, end, _ = columns[path]').replace('columns[path] = label, left, right','columns[path] = label, left, right, d["page_height"]').replace('Keep page numbers visible while panning through full-resolution scans.','Wrap each full-resolution strip down the viewport and then to the right.').replace('        self.pitch = 48','''        self.groups = []
+>         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+>         for key, direction in (("PgUp", -1), ("PgDown", 1)):
+>             QShortcut(key, self, activated=lambda step=direction: self.scroll_screen(step))''')
+> s=s[:s.index('        self.pitch = max')]+'''        self.horizontalScrollBar().setValue(0)
+>         self.update_ranges()
+>         self.viewport().update()
+>
+>     def scroll_screen(self, direction):
+>         bar = self.horizontalScrollBar()
+>         bar.setValue(bar.value() + direction * bar.pageStep())
+>
+>     def update_ranges(self):
+>         # Detection already read the page dimensions. Reserve the exact space
+>         # before decoding visible strips so the scrollbar stays stable.
+>         self.rows = max(1, self.viewport().height() - self.header)
+>         self.groups = []
+>         x = 0
+>         for _, (label, left, right, height) in self.columns:
+>             count = (height + self.rows - 1) // self.rows
+>             pitch = right - left + 20 + 3
+>             width = max(count * pitch, self.fontMetrics().horizontalAdvance(label)) + 12
+>             self.groups.append((x, width, count, pitch))
+>             x += width
+>         bar = self.horizontalScrollBar()
+>         bar.setSingleStep(72)
+>         bar.setPageStep(self.viewport().width())
+>         bar.setRange(0, max(0, x - self.viewport().width()))
+>
+>     def resizeEvent(self, event):
+>         super().resizeEvent(event)
+>         self.update_ranges()
+>
+>     def visible_columns(self):
+>         start = self.horizontalScrollBar().value()
+>         for i, (x, width, _, _) in enumerate(self.groups):
+>             if x >= start + self.viewport().width():
+>                 break
+>             if x + width > start:
+>                 yield i
+>
+>     def load_next(self):
+>         for i in self.visible_columns():
+>             if i not in self.images:
+>                 path, (_, left, right, _) = self.columns[i]
+>                 self.images[i] = read_strip(path, left, right)
+>                 self.viewport().update()
+>                 break
+>
+>     def paintEvent(self, event):
+>         painter = QPainter(self.viewport())
+>         painter.fillRect(self.viewport().rect(), QColor("#25282c"))
+>         for i in self.visible_columns():
+>             x, width, count, pitch = self.groups[i]
+>             x -= self.horizontalScrollBar().value()
+>             label = self.columns[i][1][0]
+>             painter.setPen(QColor("#ffce78" if label.endswith("*") else "#ffffff"))
+>             painter.drawText(QRect(x, 0, width, self.header), Qt.AlignCenter, label)
+>             image = self.images.get(i)
+>             if image is None:
+>                 self.loader.start(0)
+>             elif image.isNull():
+>                 painter.drawText(x + 4, self.header + 20, "Error")
+>             else:
+>                 x += (width - (count - 1) * pitch - image.width()) // 2
+>                 for part in range(count):
+>                     y = part * self.rows
+>                     rows = min(self.rows, image.height() - y)
+>                     painter.drawImage(x + part * pitch, self.header, image,
+>                                       0, y, image.width(), rows)
+>
+>     def wheelEvent(self, event):
+>         bar = self.horizontalScrollBar()
+>         pixels = event.pixelDelta()
+>         delta = event.angleDelta()
+>         distance = pixels.x() or pixels.y() or round(
+>             (delta.x() or delta.y()) * bar.singleStep() / 120
+>         )
+>         bar.setValue(bar.value() - distance)
+>         event.accept()
+>
+>
+> '''+s[s.index('def trash_files'):]
+> s=s.replace('Wheel / ← → across pages     Shift+wheel / ↑ ↓ vertically     PgUp / PgDown by screen','Read down, then right     Scroll horizontally with wheel or PgUp / PgDown')
+> for a,b in zip('PNGBU',['Left','Right','Up','Down','Backspace']):
+>     s=s.replace(f'", "{a}", lambda',f'", "{b}", lambda')
+> s=s.replace('            QShortcut(key, self, activated=action)','            shortcut = QShortcut(key, self, activated=action)\n            shortcut.setAutoRepeat(key in ("Left", "Right"))')
+> open(p,'w').write(s)
+> p='tests/test_artifact_review.py'
+> s=open(p).read().replace('x_end=15, recovered','x_end=15, page_height=1500, recovered')
+> s=s.replace('        QTest.keyClick(strips, Qt.Key_Right)\n        QTest.keyClick(strips, Qt.Key_Down)','''        self.assertEqual(strips.verticalScrollBar().maximum(), 0)
+>         self.assertGreater(strips.groups[0][2], 1)
+>         for height in (420, 610):
+>             window.resize(900, height)
+>             self.app.processEvents()
+>             view = strips.viewport().grab().toImage()
+>             _, width, count, pitch = strips.groups[0]
+>             x = (width - (count - 1) * pitch - 21) // 2 + 10
+>             for row in range(1500):
+>                 part, offset = divmod(row, strips.rows)
+>                 color = view.pixelColor(x + part * pitch, strips.header + offset)
+>                 self.assertEqual(color.name(), "#ff0000" if row >= 1200 else "#ffffff")
+>         QTest.keyClick(strips, Qt.Key_PageDown)''').replace('        self.assertGreater(strips.verticalScrollBar().value(), 0)','        QTest.keyClick(strips, Qt.Key_PageUp)\n        self.assertEqual(strips.horizontalScrollBar().value(), 0)')
+> s=s.replace('Qt.Key_B)','Qt.Key_Down)').replace('Qt.Key_P)','Qt.Key_Left)').replace('Qt.Key_G)','Qt.Key_Up)').replace('        QTest.keyClick(strips, Qt.Key_Left)','''        self.assertEqual(window.index, 1)
+>         QTest.keyClick(strips, Qt.Key_Right)
+>         self.assertEqual(window.index, 2)
+>         QTest.keyClick(strips, Qt.Key_Left)
+>         QTest.keyClick(strips, Qt.Key_Left)
+>         QTest.keyClick(strips, Qt.Key_Backspace)
+>         self.assertEqual(window.decisions[0], "Unreviewed")''')
+> open(p,'w').write(s)
+> PY
+> /nix/store/qpsz97jh32lswv6xfsbm8irvkz2q8l5c-python3-3.14.10-env/bin/python -m unittest discover -s tests -p test_artifact_review.py -v; git diff --check`
+>
+> </details>
+>
+> The wrapped layout and shortcuts passed the offscreen tests. I checked every row of a 1,500-pixel test strip at two window heights, including the final partial column. I also disabled key repeat for classification so holding an arrow won’t mark several runs by accident.
+>
+> <details><summary>Ran a command</summary>
+>
+> - Ran `git diff --stat; grep -lE '042-find|artifact_review' tests/*.py; /nix/store/qpsz97jh32lswv6xfsbm8irvkz2q8l5c-python3-3.14.10-env/bin/python bin/042*py --help | head`
+>
+> </details>
+</details>
+
+Implemented both changes.
+
+**Artifact strips now wrap vertically into adjacent columns**, preserving 100% zoom. Read from top to bottom, then continue in the next column to the right. Resizing the window automatically recalculates the wrapping.
+
+Only horizontal scrolling remains, using the mouse wheel, scrollbar, or `PgUp` / `PgDown`.
+
+### New keyboard controls
+
+| Key | Action |
+|---|---|
+| `←` | Previous run |
+| `→` | Next run |
+| `↑` | Good 👍 |
+| `↓` | Broken 👎 |
+| `Backspace` | Clear classification |
+| `Ctrl+Return` | Apply and close |
+
+Classification still automatically advances to the next unreviewed run.
+
+All three automated tests passed, including pixel-by-pixel verification of the wrapped strips at two window heights.
