@@ -646,3 +646,199 @@ Only horizontal scrolling remains, using the mouse wheel, scrollbar, or `PgUp` /
 Classification still automatically advances to the next unreviewed run.
 
 All three automated tests passed, including pixel-by-pixel verification of the wrapped strips at two window heights.
+
+> better, but currently the GUI is wasting lots of space between the strips of different pages. expected: the end of the strip from page N should be "connected" directly to the start of the strip from page (N + 2) (the next page with the same parity).
+>
+> also the solid perfect-white rectangles at the scanner bottom edge should be cropped away (they contain zero useful information), so the scrips should contain only the book page (about 90% of the scanned image height) plus the midgray scanner background (about 5% of the scanned image height)
+>
+> similar to the solid perfect-white rectangles at the scanner bottom edge, we should compress the cropped artifact strips by removing height-ranges which are solid perfect-white rectangles (where only the page background is visible, no page content, no scanner artifact) (also these areas contain zero useful information) (we should compress such white rectangles to a height of 10 pixels)
+
+<details><summary>4 previous messages</summary>
+
+> I’ll make the strips flow continuously across page boundaries, remove trailing scanner white, and compress long white gaps. I’ll check the pixel values across the whole strip so faint or colored marks survive.
+>
+> <details><summary>Ran 3 commands</summary>
+>
+> - Ran `head -145 src/epub_fxl_scanner/artifact_review.py; head -105 tests/test_artifact_review.py; sed -n '83,113p;167,179p' bin/042*py; git status --short | grep -E 'artifact_review|042-find-broken-scans.py$'`
+> - Ran `git diff tests/test_artifact_review.py; grep -n 'Weak match' src/epub_fxl_scanner/artifact_review.py`
+> - Ran `python - <<'PY'
+> p='bin/042-find-broken-scans.py'
+> s=open(p).read().replace('''    detections = detect_vertical_lines(image, threshold)
+>     for detection in detections:
+>         detection["page_height"] = image.shape[0]
+>     return detections''','''    return detect_vertical_lines(image, threshold)''')
+> open(p,'w').write(s)
+> p='src/epub_fxl_scanner/artifact_review.py'
+> s=open(p).read().replace('import cv2','import cv2\nimport numpy as np').replace('_, start, end, _ =','_, start, end =').replace('label, left, right, d["page_height"]','label, left, right')
+> s=s.replace('    crop = image[:, max(0, left - 10):right + 10].copy()', '''    crop = image[:, max(0, left - 10):right + 10]
+>     # Only skip rows that are exactly white across every channel of the strip.
+>     # Keep up to ten rows per gap, and none of the trailing scanner padding.
+>     ink = np.flatnonzero(np.any(crop != 255, axis=(1, 2)))
+>     if not ink.size:
+>         return QImage()
+>     crop = crop[:ink[-1] + 1]
+>     keep = np.ones(len(crop), dtype=bool)
+>     for start, end in zip(np.r_[0, ink[:-1] + 1], ink):
+>         if end - start > 10:
+>             keep[start + 10:end] = False
+>     crop = crop[keep]''')
+> s=s.replace('        self.images = {}\n        self.groups = []','''        self.images = []
+>         self.total_rows = 0
+>         self.pitch = 32
+>         self.setMouseTracking(True)''')
+> s=s.replace('        self.images.clear()','''        self.images.clear()
+>         self.total_rows = 0
+>         self.pitch = max(max(self.fontMetrics().horizontalAdvance(label) + 4,
+>                              right - left + 24)
+>                          for _, (label, left, right) in self.columns)
+>         self.loader.start(0)''')
+> a=s.index('        # Detection already')
+> b=s.index('    def wheelEvent',a)
+> s=s[:a]+'''        self.rows = max(1, self.viewport().height() - self.header)
+>         count = (self.total_rows + self.rows - 1) // self.rows
+>         bar = self.horizontalScrollBar()
+>         bar.setSingleStep(self.pitch * 3)
+>         bar.setPageStep(self.viewport().width())
+>         bar.setRange(0, max(0, count * self.pitch - self.viewport().width()))
+>
+>     def resizeEvent(self, event):
+>         super().resizeEvent(event)
+>         self.update_ranges()
+>
+>     def load_next(self):
+>         # Append in page order so compression never shifts strips already shown.
+>         path, (_, left, right) = self.columns[len(self.images)]
+>         image = read_strip(path, left, right)
+>         self.images.append((self.total_rows, image))
+>         self.total_rows += image.height() if not image.isNull() else self.header
+>         self.update_ranges()
+>         self.viewport().update()
+>         if len(self.images) < len(self.columns):
+>             self.loader.start(0)
+>
+>     def mouseMoveEvent(self, event):
+>         x = int(event.position().x()) + self.horizontalScrollBar().value()
+>         row = x // self.pitch * self.rows + max(0, int(event.position().y()) - self.header)
+>         tip = ""
+>         if row < self.total_rows:
+>             for i, (start, _) in enumerate(self.images):
+>                 if start > row:
+>                     break
+>                 tip = str(self.columns[i][0])
+>         self.viewport().setToolTip(tip)
+>
+>     def paintEvent(self, event):
+>         painter = QPainter(self.viewport())
+>         painter.fillRect(self.viewport().rect(), QColor("#25282c"))
+>         scroll = self.horizontalScrollBar().value()
+>         for i, (start, image) in enumerate(self.images):
+>             label = self.columns[i][1][0]
+>             painter.setPen(QColor("#ffce78" if label.endswith("*") else "#ffffff"))
+>             height = image.height() if not image.isNull() else self.header
+>             source = 0
+>             while source < height:
+>                 column, offset = divmod(start + source, self.rows)
+>                 x = column * self.pitch - scroll
+>                 if x >= self.viewport().width():
+>                     return
+>                 rows = min(self.rows - offset, height - source)
+>                 if x + self.pitch > 0:
+>                     y = self.header + offset
+>                     if offset == 0:
+>                         painter.drawText(QRect(x, 0, self.pitch, self.header), Qt.AlignCenter, label)
+>                     if source == 0:
+>                         # Mark the page boundary in the gutter, outside the scan.
+>                         painter.fillRect(x, y, 2, min(rows, 8), painter.pen().color())
+>                     if image.isNull():
+>                         painter.drawText(QRect(x, y, self.pitch, rows), Qt.AlignCenter, "?")
+>                     else:
+>                         painter.drawImage(x + (self.pitch - image.width()) // 2, y,
+>                                           image, 0, source, image.width(), rows)
+>                 source += rows
+>         if len(self.images) < len(self.columns):
+>             painter.setPen(Qt.white)
+>             painter.drawText(self.viewport().rect(), Qt.AlignRight | Qt.AlignTop,
+>                              f"Loading {len(self.images)}/{len(self.columns)}")
+>
+> '''+s[b:]
+> open(p,'w').write(s)
+> PY`
+>
+> </details>
+>
+> The viewer now uses one continuous row count for the whole run, so the next page starts immediately after the previous one. I’ll test the joins after resizing and check that even a single pixel one shade below white keeps its row.
+>
+> <details><summary>Ran 2 commands</summary>
+>
+> - Ran `python - <<'PY'
+> p='src/epub_fxl_scanner/artifact_review.py'
+> s=open(p).read().replace('    if image is None:\n        return QImage()', '    if image is None:\n        return None')
+> s=s.replace('''    keep = np.ones(len(crop), dtype=bool)
+>     for start, end in zip(np.r_[0, ink[:-1] + 1], ink):
+>         if end - start > 10:
+>             keep[start + 10:end] = False
+>     crop = crop[keep]''','''    previous = np.full(len(crop), -1, dtype=np.intp)
+>     previous[ink] = ink
+>     keep = np.arange(len(crop)) - np.maximum.accumulate(previous) <= 10
+>     crop = crop[keep]''').replace('if not image.isNull() else self.header','if image is not None else self.header').replace('if image.isNull():','if image is None:')
+> s=s.replace('        self.setMouseTracking(True)','        self.setMouseTracking(True)\n        self.progress = QLabel()').replace('        self.loader.start(0)\n        self.horizontal','        self.progress.setText("Loading…")\n        self.loader.start(0)\n        self.horizontal')
+> s=s.replace('            self.loader.start(0)\n\n    def mouseMoveEvent','''            self.progress.setText(f"Loading {len(self.images)}/{len(self.columns)}")
+>             self.loader.start(0)
+>         else:
+>             self.progress.setText("" if self.total_rows else "All strips are white")
+>
+>     def mouseMoveEvent''')
+> a=s.index('        if len(self.images) < len(self.columns):',s.index('    def paintEvent'))
+> b=s.index('    def wheelEvent',a)
+> s=s[:a]+'\n'+s[b:]
+> s=s.replace('        layout.addWidget(self.info)','''        heading = QHBoxLayout()
+>         heading.addWidget(self.info, 1)
+>         heading.addWidget(self.strips.progress)
+>         layout.addLayout(heading)''')
+> open(p,'w').write(s)
+> p='tests/test_artifact_review.py'
+> s=open(p).read().replace('page_height=1500, ','').replace('        image[1200:, 15]', '        image[:, 15] = (254, 255, 255)\n        image[1200:, 15]')
+> s=s.replace('    def test_review(self):','''    def test_white_gaps_and_padding(self):
+>         image = np.full((200, 40, 3), 255, np.uint8)
+>         image[25, 5, 0] = 254
+>         image[100, 25, 2] = 254
+>         image[105:120] = 140
+>         image[140:, 0] = 0  # Outside the strip
+>         cv2.imwrite(str(self.paths[0]), image)
+>         strip = read_strip(self.paths[0], 15, 16)
+>         self.assertEqual(strip.height(), 41)
+>         self.assertEqual(strip.pixelColor(0, 10).blue(), 254)
+>         self.assertEqual(strip.pixelColor(20, 21).red(), 254)
+>         self.assertEqual(strip.pixelColor(10, 40).red(), 140)
+>         self.assertTrue(read_strip(self.paths[0], 36, 37).isNull() is False)
+>
+>     def test_review(self):''').replace('        self.assertTrue(read_strip(self.paths[0], 36, 37).isNull() is False)','        image[:] = 255\n        cv2.imwrite(str(self.paths[0]), image)\n        self.assertTrue(read_strip(self.paths[0], 15, 16).isNull())')
+> s=s.replace('if window.strips.images:', 'if len(window.strips.images) == len(self.paths):').replace('        self.assertGreater(strips.groups[0][2], 1)','        self.assertEqual(strips.total_rows, 1500 * len(self.paths))')
+> a=s.index('            _, width, count, pitch')
+> b=s.index('        QTest.keyClick(strips, Qt.Key_PageDown)',a)
+> s=s[:a]+'''            x = (strips.pitch - 21) // 2 + 10
+>             for row in range(3000):
+>                 part, offset = divmod(row, strips.rows)
+>                 color = view.pixelColor(x + part * strips.pitch, strips.header + offset)
+>                 self.assertEqual(color.name(), "#ff0000" if row % 1500 >= 1200 else "#fffffe")
+> '''+s[b:]
+> open(p,'w').write(s)
+> PY
+> /nix/store/qpsz97jh32lswv6xfsbm8irvkz2q8l5c-python3-3.14.10-env/bin/python -m unittest discover -s tests -p test_artifact_review.py -v; git diff --check`
+> - Ran `sed -i '/image\[:, 15\] = (254/i\        image[:, 0] = 128' tests/test_artifact_review.py
+> sed -n '30,160p' src/epub_fxl_scanner/artifact_review.py; /nix/store/qpsz97jh32lswv6xfsbm8irvkz2q8l5c-python3-3.14.10-env/bin/python -m unittest discover -s tests -p test_artifact_review.py -v`
+>
+> </details>
+</details>
+
+Implemented all three changes.
+
+- **Continuous flow** — page N+2 starts immediately where page N ends, without wasting the remaining column height.
+- **Scanner padding removal** — trailing pure-white rows are removed completely.
+- **Whitespace compression** — consecutive pure-white rows are reduced to at most 10 pixels.
+
+Compression requires every pixel in the strip to be exactly white (`#FFFFFF`), preserving even very faint artifacts and the gray scanner background.
+
+Small gutter markers indicate page boundaries. Hovering over a strip reveals its filename.
+
+All four automated tests passed, including pixel-level checks across page boundaries.

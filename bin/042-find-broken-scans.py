@@ -169,10 +169,7 @@ def detect_page(filename, threshold=LINE_THRESHOLD):
     if image is None:
         print("Cannot read:", filename)
         return []
-    detections = detect_vertical_lines(image, threshold)
-    for detection in detections:
-        detection["page_height"] = image.shape[0]
-    return detections
+    return detect_vertical_lines(image, threshold)
 
 
 class ArtifactGroup:

@@ -38,6 +38,8 @@ class ReviewTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.paths = [Path(directory.name) / f"{n:03}.tiff" for n in range(1, 82, 2)]
         image = np.full((1500, 40, 3), 255, np.uint8)
+        image[:, 0] = 128
+        image[:, 15] = (254, 255, 255)
         image[1200:, 15] = (0, 0, 255)
         for path in self.paths:
             cv2.imwrite(str(path), image)
@@ -48,6 +50,22 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual(strip.pixelColor(10, 1250).name(), "#ff0000")
         self.assertEqual(read_strip(self.paths[0], 0, 1).width(), 11)
 
+    def test_white_gaps_and_padding(self):
+        image = np.full((200, 40, 3), 255, np.uint8)
+        image[25, 5, 0] = 254
+        image[100, 25, 2] = 254
+        image[105:120] = 140
+        image[140:, 0] = 0  # Outside the strip
+        cv2.imwrite(str(self.paths[0]), image)
+        strip = read_strip(self.paths[0], 15, 16)
+        self.assertEqual(strip.height(), 41)
+        self.assertEqual(strip.pixelColor(0, 10).blue(), 254)
+        self.assertEqual(strip.pixelColor(20, 21).red(), 254)
+        self.assertEqual(strip.pixelColor(10, 40).red(), 140)
+        image[:] = 255
+        cv2.imwrite(str(self.paths[0]), image)
+        self.assertTrue(read_strip(self.paths[0], 15, 16).isNull())
+
     def test_review(self):
         a, b, c = self.paths[:3]
         window = Review([run(self.paths), run([a, b]), run([b, c])])
@@ -55,24 +73,41 @@ class ReviewTest(unittest.TestCase):
         QTest.qWaitForWindowExposed(window)
         for _ in range(100):
             QTest.qWait(10)
-            if window.strips.images:
+            if len(window.strips.images) == len(self.paths):
                 break
         strips = window.strips
-        QTest.keyClick(strips, Qt.Key_Right)
-        QTest.keyClick(strips, Qt.Key_Down)
+        self.assertEqual(strips.verticalScrollBar().maximum(), 0)
+        self.assertEqual(strips.total_rows, 1500 * len(self.paths))
+        for height in (420, 610):
+            window.resize(900, height)
+            self.app.processEvents()
+            view = strips.viewport().grab().toImage()
+            x = (strips.pitch - 21) // 2 + 10
+            for row in range(3000):
+                part, offset = divmod(row, strips.rows)
+                color = view.pixelColor(x + part * strips.pitch, strips.header + offset)
+                self.assertEqual(color.name(), "#ff0000" if row % 1500 >= 1200 else "#fffffe")
+        QTest.keyClick(strips, Qt.Key_PageDown)
         self.assertGreater(strips.horizontalScrollBar().value(), 0)
-        self.assertGreater(strips.verticalScrollBar().value(), 0)
+        QTest.keyClick(strips, Qt.Key_PageUp)
+        self.assertEqual(strips.horizontalScrollBar().value(), 0)
         before = strips.horizontalScrollBar().value()
         wheel = QWheelEvent(QPointF(), QPointF(), QPoint(), QPoint(0, -120),
                             Qt.NoButton, Qt.NoModifier, Qt.ScrollUpdate, False)
         QApplication.sendEvent(strips.viewport(), wheel)
         self.assertGreater(strips.horizontalScrollBar().value(), before)
-        QTest.keyClick(strips, Qt.Key_B)
-        QTest.keyClick(strips, Qt.Key_P)
-        QTest.keyClick(strips, Qt.Key_G)
+        QTest.keyClick(strips, Qt.Key_Down)
+        self.assertEqual(window.index, 1)
+        QTest.keyClick(strips, Qt.Key_Right)
+        self.assertEqual(window.index, 2)
+        QTest.keyClick(strips, Qt.Key_Left)
+        QTest.keyClick(strips, Qt.Key_Left)
+        QTest.keyClick(strips, Qt.Key_Backspace)
+        self.assertEqual(window.decisions[0], "Unreviewed")
+        QTest.keyClick(strips, Qt.Key_Up)
         self.assertEqual(window.index, 1)
         next(btn for btn in window.findChildren(QPushButton) if btn.text().startswith("Broken")).click()
-        QTest.keyClick(strips, Qt.Key_G)
+        QTest.keyClick(strips, Qt.Key_Up)
         self.assertEqual(window.broken_files(), {a, b})
         self.assertTrue(a.exists())
         with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
