@@ -179,8 +179,11 @@ class ReviewTest(unittest.TestCase):
             if len(strips.images) == len(self.paths):
                 break
         QTest.keyClick(strips, Qt.Key_Space)
-        QTest.qWait(100)
-        self.assertGreater(bar.value(), 0)
+        self.assertEqual(strips.autoscroll.interval(), strips.pitch * 10)
+        strips.advance_scroll()
+        self.assertEqual(bar.value(), strips.pitch)
+        strips.advance_scroll()
+        self.assertEqual(bar.value(), 2 * strips.pitch)
         QTest.keyClick(strips, Qt.Key_Space)
         paused = bar.value()
         QTest.qWait(60)
@@ -195,7 +198,9 @@ class ReviewTest(unittest.TestCase):
         self.assertFalse(strips.autoscroll.isActive())
         bar.setValue(bar.maximum() - 1)
         strips.play_button.click()
-        QTest.qWait(80)
+        self.assertEqual(bar.maximum() % strips.pitch, 0)
+        self.assertEqual(bar.value(), bar.maximum() - strips.pitch)
+        QTest.qWait(strips.autoscroll.interval() + 100)
         self.assertEqual(bar.value(), bar.maximum())
         self.assertFalse(strips.autoscroll.isActive())
         QTest.keyClick(strips, Qt.Key_Space)
@@ -208,7 +213,7 @@ class ReviewTest(unittest.TestCase):
         QTest.keyClick(strips, Qt.Key_Space)
         strips.advance_scroll()
         self.assertTrue(strips.autoscroll.isActive())
-        QTest.qWait(100)
+        QTest.qWait(strips.autoscroll.interval() + 100)
         self.assertFalse(strips.autoscroll.isActive())
 
     def test_conflict(self):

@@ -67,7 +67,6 @@ class Strips(QAbstractScrollArea):
         self.drag_origin = None
         self.viewport().setCursor(Qt.OpenHandCursor)
         self.autoscroll = QTimer(self)
-        self.autoscroll.setInterval(20)
         self.autoscroll.timeout.connect(self.advance_scroll)
         self.play_button = QPushButton("Play (Space)")
         self.play_button.clicked.connect(self.toggle_scroll)
@@ -96,12 +95,14 @@ class Strips(QAbstractScrollArea):
             if not bar.maximum():
                 return
             bar.setValue(0)
+        # A manual pan may have left the first column partly offscreen.
+        bar.setValue(bar.value() // self.pitch * self.pitch)
         self.play_button.setText("Pause (Space)")
         self.autoscroll.start()
 
     def advance_scroll(self):
         bar = self.horizontalScrollBar()
-        bar.setValue(bar.value() + 2)
+        bar.setValue(bar.value() + self.pitch)
         # The right edge can still grow while strips are being decoded.
         if bar.value() == bar.maximum() and len(self.images) == len(self.columns):
             self.pause_scroll()
@@ -139,7 +140,10 @@ class Strips(QAbstractScrollArea):
         self.zoom = zoom
         self.zoom_label.setText(f"{zoom:.0%}")
         self.update_ranges()
-        self.horizontalScrollBar().setValue(row // self.rows * self.pitch - anchor.x())
+        position = row // self.rows * self.pitch - anchor.x()
+        if self.autoscroll.isActive():
+            position = position // self.pitch * self.pitch
+        self.horizontalScrollBar().setValue(position)
         self.viewport().update()
 
     def update_ranges(self):
@@ -160,7 +164,13 @@ class Strips(QAbstractScrollArea):
         bar = self.horizontalScrollBar()
         bar.setSingleStep(self.pitch * 3)
         bar.setPageStep(self.viewport().width())
-        bar.setRange(0, max(0, count * self.pitch - self.viewport().width()))
+        # Leave room on the right so even the last stop is column-aligned.
+        visible = self.viewport().width() // self.pitch
+        bar.setRange(0, max(0, count - visible) * self.pitch)
+        # One column per tick, keeping the average speed at 100 pixels/s.
+        interval = self.pitch * 10
+        if self.autoscroll.interval() != interval:
+            self.autoscroll.setInterval(interval)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

@@ -1194,3 +1194,57 @@ Implemented both features.
 I also added a clickable **Play/Pause** button and chose a default scrolling speed of 100 pixels per second.
 
 All seven automated tests passed.
+
+> ok, but the autoscroll should not be a smooth/continuous scroll ("a million small scrolls" which are expensive in terms of CPU time), but the autoscroll should jump "strip by strip", so the first visible strip always has the position X=0
+
+<details><summary>2 previous messages</summary>
+
+> I’ll switch autoscroll to one column per tick and align the left edge to X=0, including after a manual pan and at the final stop.
+>
+> <details><summary>Explored a file, ran a command</summary>
+>
+> <details><summary>Explored a file</summary>
+>
+> - Read `./src/epub_fxl_scanner/artifact_review.py`
+>
+> </details>
+>
+> - Ran `python - <<'PY'
+> p='src/epub_fxl_scanner/artifact_review.py'
+> s=open(p).read().replace('        self.autoscroll.setInterval(20)\n','').replace('        self.play_button.setText("Pause (Space)")','''        # A manual pan may have left the first column partly offscreen.
+>         bar.setValue(bar.value() // self.pitch * self.pitch)
+>         self.play_button.setText("Pause (Space)")''').replace('bar.value() + 2)', 'bar.value() + self.pitch)').replace('        self.horizontalScrollBar().setValue(row // self.rows * self.pitch - anchor.x())','''        position = row // self.rows * self.pitch - anchor.x()
+>         if self.autoscroll.isActive():
+>             position = position // self.pitch * self.pitch
+>         self.horizontalScrollBar().setValue(position)''').replace('        bar.setRange(0, max(0, count * self.pitch - self.viewport().width()))','''        # Leave room on the right so even the last stop is column-aligned.
+>         visible = self.viewport().width() // self.pitch
+>         bar.setRange(0, max(0, count - visible) * self.pitch)
+>         # One column per tick, keeping the average speed at 100 pixels/s.
+>         interval = self.pitch * 10
+>         if self.autoscroll.interval() != interval:
+>             self.autoscroll.setInterval(interval)''')
+> open(p,'w').write(s)
+> p='tests/test_artifact_review.py'
+> s=open(p).read().replace('        QTest.qWait(100)\n        self.assertGreater(bar.value(), 0)','''        self.assertEqual(strips.autoscroll.interval(), strips.pitch * 10)
+>         strips.advance_scroll()
+>         self.assertEqual(bar.value(), strips.pitch)
+>         strips.advance_scroll()
+>         self.assertEqual(bar.value(), 2 * strips.pitch)''').replace('        QTest.qWait(80)\n        self.assertEqual(bar.value(), bar.maximum())','''        self.assertEqual(bar.maximum() % strips.pitch, 0)
+>         self.assertEqual(bar.value(), bar.maximum() - strips.pitch)
+>         QTest.qWait(strips.autoscroll.interval() + 100)
+>         self.assertEqual(bar.value(), bar.maximum())''').replace('        QTest.qWait(100)\n        self.assertFalse(strips.autoscroll.isActive())','''        QTest.qWait(strips.autoscroll.interval() + 100)
+>         self.assertFalse(strips.autoscroll.isActive())''')
+> open(p,'w').write(s)
+> PY
+> /nix/store/qpsz97jh32lswv6xfsbm8irvkz2q8l5c-python3-3.14.10-env/bin/python -m unittest discover -s tests -p test_artifact_review.py -v; git diff --check`
+>
+> </details>
+</details>
+
+Autoscroll now jumps **one whole strip at a time**, keeping the first visible column aligned at X=0, including at the final stop.
+
+The timer interval adapts to the strip width and zoom level, maintaining an average speed of 100 pixels per second with substantially fewer redraws.
+
+Manual dragging remains unrestricted. Resuming autoscroll snaps back to the strip boundary.
+
+All seven tests passed.
