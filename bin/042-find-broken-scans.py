@@ -907,6 +907,10 @@ def compress_filenames(filenames):
 
 def parse_args():
     parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--gui", action="store_true",
+        help="review runs side by side and move confirmed broken scans to trash/",
+    )
     group = parser.add_mutually_exclusive_group()
     group.add_argument(
         "--odd",
@@ -977,21 +981,23 @@ def main():
         print("no input files")
         return
 
-    if odd_files:
-        print()
-        print(f"Processing odd pages")
-        runs, detections = process_pass(odd_files, filename_of_page)
-        # print("runs:")
-        # print_runs(runs, filename_of_page)
-        prepare_review_dirs(runs, filename_of_page)
+    review_runs = []
+    for parity, inputs in (("odd", odd_files), ("even", even_files)):
+        if not inputs:
+            continue
+        print(f"\nProcessing {parity} pages")
+        runs, _ = process_pass(inputs, filename_of_page)
+        if args.gui:
+            review_runs.extend(sorted(runs, key=lambda run: run.confidence, reverse=True))
+        else:
+            prepare_review_dirs(runs, filename_of_page)
 
-    if even_files:
-        print()
-        print(f"Processing even pages")
-        runs, detections = process_pass(even_files, filename_of_page)
-        # print("runs:")
-        # print_runs(runs, filename_of_page)
-        prepare_review_dirs(runs, filename_of_page)
+    if args.gui:
+        if not review_runs:
+            print("no runs")
+            return
+        from epub_fxl_scanner.artifact_review import review
+        review(review_runs)
 
 
 if __name__ == "__main__":
