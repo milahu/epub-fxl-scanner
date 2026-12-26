@@ -984,6 +984,12 @@ class BookViewer(QMainWindow):
         num_pages = int(
             config.num_pages
         )
+        if num_pages == 0:
+            if page_spec is None or not self.paths:
+                return list(range(len(self.paths)))
+
+            # Paths are sorted numerically and page numbers may have gaps.
+            num_pages = get_page_num(self.paths[-1])
 
         page_to_index = {}
 
