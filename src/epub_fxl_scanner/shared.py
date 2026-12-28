@@ -432,6 +432,12 @@ def load_config(config_path=config_path, base_config=None, *, strict=True, **kwa
         # assume that a width of 5 mm was removed by unbinding the book
         config.unbinded_page_width_mm = config.page_width_mm - 5
 
+    if not hasattr(config, "borderless_print"):
+        if config.unbinded_page_width_mm == config.page_width_mm:
+            config.borderless_print = True
+        else:
+            config.borderless_print = False
+
     # NOTE this creates a two-way-binding between settings and config
     settings = vars(config)
 

@@ -155,6 +155,9 @@ book_weight_gram = 0
 # Unbinding removes 5 mm by default. Override individual widths when measured.
 unbinded_page_width_mm = { expr = "{page_width_mm} - 5" }
 
+# true: all pages have borderless prints
+# borderless_print = true
+
 # Text block height runs from the first ascender line to the last baseline.
 text_block_width_mm = 0
 text_block_height_mm = 0
