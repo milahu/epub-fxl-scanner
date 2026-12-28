@@ -150,6 +150,8 @@ book_width_mm = { expr = "{page_width_mm} + 0.5" }
 book_height_mm = { expr = "{page_height_mm}" }
 book_depth_mm = { expr = "{pages_block_depth_mm} + 0.6" }
 
+book_weight_gram = 0
+
 # Unbinding removes 5 mm by default. Override individual widths when measured.
 unbinded_page_width_mm = { expr = "{page_width_mm} - 5" }
 

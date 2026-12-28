@@ -442,6 +442,8 @@ def load_config(config_path=config_path, base_config=None, *, strict=True, **kwa
     for position in ("front_top", "front_bottom", "back_top", "back_bottom"):
         settings.setdefault(f"unbinded_page_width_{position}_mm", config.unbinded_page_width_mm)
 
+    settings.setdefault("book_weight_gram", 0)
+
     if "crop_size" in settings:
         width, height = config.crop_size
         settings.setdefault("crop_even_box", (0, 0, width, height))
