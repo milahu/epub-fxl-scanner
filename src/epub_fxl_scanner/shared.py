@@ -442,9 +442,23 @@ def load_config(config_path=config_path, base_config=None, *, strict=True, **kwa
     settings = vars(config)
 
     settings.setdefault("book_width_mm", config.page_width_mm + 0.5)
+    if config.page_width_mm == 0 and config.book_width_mm == 0.5:
+        # fix the broken default value
+        # book_width_mm = { expr = "{page_width_mm} + 0.5" }
+        config.book_width_mm = 0
+
     settings.setdefault("book_height_mm", config.page_height_mm)
+
     if "pages_block_depth_mm" in settings:
         settings.setdefault("book_depth_mm", config.pages_block_depth_mm + 0.6)
+    else:
+        config.pages_block_depth_mm = 0
+        settings.setdefault("book_depth_mm", 0)
+    if config.pages_block_depth_mm == 0 and config.book_depth_mm == 0.6:
+        # fix the broken default value
+        # book_depth_mm = { expr = "{pages_block_depth_mm} + 0.6" }
+        config.book_depth_mm = 0
+
     for position in ("front_top", "front_bottom", "back_top", "back_bottom"):
         settings.setdefault(f"unbinded_page_width_{position}_mm", config.unbinded_page_width_mm)
 
