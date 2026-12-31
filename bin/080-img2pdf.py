@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
 
+# TODO fix print size of the backspine cover
+# currently, with "fit to page", the backspine cover is smaller than the front cover
+# maybe use a page size different than DIN A4?
+# maybe use the config's "page size" for content pages
+# and the config's "book size" for the cover pages?
+
 import argparse
 from pathlib import Path
 import re
