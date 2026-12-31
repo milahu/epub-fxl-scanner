@@ -207,7 +207,7 @@ compressed_image_format = "jpg"
 
 
 
-cover_scanner_calibration_file = "data/scanner-calibration/canon-canoscan-lide-100/sn-KDKD91310/012-fix-colors.calibration.json"
+cover_scanner_calibration_file = "z/data/scanner-calibration/canon-canoscan-lide-100/sn-KDKD91310/012-fix-colors.calibration.json"
 
 # Crop boxes use [left, top, right, bottom] and default to crop_size and crop_x.
 do_crop = false
