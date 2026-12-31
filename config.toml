@@ -301,7 +301,7 @@ tessdata_base_url = "https://github.com/tesseract-ocr/tessdata_best/raw/main"
 # EPUB output settings.
 # epub_image_format = "avif"
 # epub_text_format = "html"
-# epub_images_directory_path = "OEBPS/images"
+# epub_images_directory_path = "w"
 
 github_repo_owner = ""
 github_repo_name = ""

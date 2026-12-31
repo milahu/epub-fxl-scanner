@@ -743,7 +743,7 @@ def load_config(config_path=config_path, base_config=None, *, strict=True, **kwa
         config.epub_text_format = "html"
 
     if not hasattr(config, "epub_images_directory_path"):
-        config.epub_images_directory_path = "OEBPS/images"
+        config.epub_images_directory_path = "w"
 
     _set_book_metadata_defaults(config)
 
