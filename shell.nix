@@ -32,7 +32,8 @@ mkShell {
 
     nur.repos.milahu.archive-pdf-tools # recode_pdf
 
-    epubcheck
+    # epubcheck
+    nur.repos.milahu.epubveri
 
     # gImageReader
     # gImageReader-qt

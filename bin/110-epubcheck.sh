@@ -2,12 +2,13 @@
 
 # check unpacked epub files
 
+# this requires epubveri 0.63.0
+# https://github.com/veripublica/epubveri/issues/156
+
 set -eu
 
 export LANG=C
 
-# TODO? grep --line-buffered
+# cd "$(dirname "$0")/.."
 
-# epubcheck is really slow...
-
-time epubcheck -mode exp . 2>&1 | grep -v '^ERROR(RSC-032)'
+epubveri --ignore-undeclared-files -i .
