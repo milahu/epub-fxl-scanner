@@ -1008,12 +1008,14 @@ def process_page(page, candidates, metadata, config, output, debug):
         write_image(debug / "deskewed-unleveled.png", image)
         (debug / "registration.json").write_text(json.dumps(details, indent=2) + "\n")
     if config.do_level:
-        artwork = config.image_pages == "all" or (
-            isinstance(config.image_pages, list) and page in config.image_pages
+        artwork = any(
+            pages == "all" or (isinstance(pages, list) and page in pages)
+            for pages in (config.color_pages, config.image_pages)
         )
         low, high = ((config.images_lowthresh, config.images_highthresh) if artwork
                      else (config.text_lowthresh, config.text_highthresh))
-        image = level_colors.apply_level(image, low, high)
+        if (low, high) != (0, 1):
+            image = level_colors.apply_level(image, low, high)
     params = list(config.cv2_imwrite_params)
     if output.suffix.lower() in (".tif", ".tiff"):
         dpi = round(config.scan_resolution)
@@ -1084,6 +1086,8 @@ def main():
                         help="output directory (default: %(default)s)")
     parser.add_argument("--pages", type=PageFilter, default=PageFilter("all"),
                         help="page selection, e.g. 3,8-12")
+    parser.add_argument("--force", action="store_true",
+                        help="regenerate selected pages even if scans are unchanged")
     parser.add_argument("--debug", action="store_true",
                         help="explain per-page results and write intermediate files under DST/debug")
     args = parser.parse_args()
@@ -1103,7 +1107,7 @@ def main():
     outputs = {}
     for page, candidates in pages.items():
         output = args.dst / filename_of_page(page, config)
-        if output.is_file():
+        if not args.force and output.is_file():
             output_mtime = output.stat().st_mtime_ns
             if all(path.stat().st_mtime_ns <= output_mtime for path in candidates):
                 continue
